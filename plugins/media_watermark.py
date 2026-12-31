@@ -16,9 +16,10 @@ WATERMARK_MARGIN = 18
 WATERMARK_FONT_SIZE = 28
 GIF_MAX_FRAMES = 500
 
-# Album collection
 album_messages = {}
 album_tasks = {}
+
+print("[WATERMARK] Plugin loaded successfully")
 
 
 def _font(size):
@@ -186,6 +187,11 @@ def watermark_gif(src, dst):
 async def process_photo_album(client, messages):
     messages = sorted(messages, key=lambda m: m.id)
 
+    print(
+        f"[WATERMARK] Processing album with "
+        f"{len(messages)} messages"
+    )
+
     try:
         with tempfile.TemporaryDirectory(
             prefix="anonchat_album_"
@@ -205,6 +211,10 @@ async def process_photo_album(client, messages):
                 )
 
                 if not downloaded:
+                    print(
+                        f"[WATERMARK] Album photo "
+                        f"{message.id} download failed"
+                    )
                     continue
 
                 await asyncio.to_thread(
@@ -228,6 +238,7 @@ async def process_photo_album(client, messages):
                 )
 
             if not media:
+                print("[WATERMARK] Album has no processable photos")
                 return
 
             for destination in FORWARDER_DEST_IDS:
@@ -244,6 +255,10 @@ async def process_photo_album(client, messages):
                             chat_id=destination,
                             media=media
                         )
+
+                    print(
+                        f"[WATERMARK] Album sent to {destination}"
+                    )
 
                 except Exception as exc:
                     print(
@@ -289,6 +304,11 @@ async def collect_album(client, message):
 
 async def process_single_photo(client, message):
     try:
+        print(
+            f"[WATERMARK] Processing single photo "
+            f"{message.id}"
+        )
+
         with tempfile.TemporaryDirectory(
             prefix="anonchat_photo_"
         ) as folder:
@@ -301,6 +321,7 @@ async def process_single_photo(client, message):
             )
 
             if not downloaded:
+                print("[WATERMARK] Photo download failed")
                 return
 
             await asyncio.to_thread(
@@ -318,6 +339,10 @@ async def process_single_photo(client, message):
                         has_spoiler=True
                     )
 
+                    print(
+                        f"[WATERMARK] Photo sent to {destination}"
+                    )
+
                 except Exception as exc:
                     print(
                         f"[PHOTO FORWARD ERROR] "
@@ -330,6 +355,11 @@ async def process_single_photo(client, message):
 
 async def process_gif(client, message):
     try:
+        print(
+            f"[WATERMARK] Processing GIF document "
+            f"{message.id}"
+        )
+
         with tempfile.TemporaryDirectory(
             prefix="anonchat_gif_"
         ) as folder:
@@ -342,6 +372,7 @@ async def process_gif(client, message):
             )
 
             if not downloaded:
+                print("[WATERMARK] GIF download failed")
                 return
 
             await asyncio.to_thread(
@@ -356,6 +387,10 @@ async def process_gif(client, message):
                         chat_id=destination,
                         animation=str(output),
                         caption=message.caption or ""
+                    )
+
+                    print(
+                        f"[WATERMARK] GIF sent to {destination}"
                     )
 
                 except Exception as exc:
@@ -373,9 +408,19 @@ async def process_gif(client, message):
     group=20
 )
 async def watermark_photos(client, message):
+    print(
+        f"[WATERMARK] Photo received. "
+        f"Source ID: {message.chat.id}"
+    )
+
     if message.chat.id not in WATERMARK_SOURCE_IDS:
+        print(
+            f"[WATERMARK] Source ID mismatch: "
+            f"{message.chat.id}"
+        )
         return
 
+    print("[WATERMARK] Processing photo...")
     await collect_album(client, message)
 
 
@@ -384,11 +429,17 @@ async def watermark_photos(client, message):
     group=20
 )
 async def watermark_gif_documents(client, message):
+    print(
+        f"[WATERMARK] Document received. "
+        f"Source ID: {message.chat.id}, "
+        f"MIME: {message.document.mime_type}"
+    )
+
     if message.chat.id not in WATERMARK_SOURCE_IDS:
         return
 
-    # Ignore videos and all non-GIF documents silently.
     if (message.document.mime_type or "").lower() != "image/gif":
         return
 
+    print("[WATERMARK] Processing GIF...")
     await process_gif(client, message)
