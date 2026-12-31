@@ -87,7 +87,7 @@ if MAX_PARTNERS < 1:
 
 # Time gaps (in seconds)
 FORWARD_DELAY = 30 * 60    # 30 minutes between posts
-AUTO_DELETE_DELAY = 60 * 60 # 1 hour after posting (all media deleted within 1 hour)
+AUTO_DELETE_DELAY = 150  # 2 minutes 30 seconds after each forwarded post
 
 # Leave this empty. The bot will find free proxies automatically for you.
 INSTA_PROXIES = [] 
