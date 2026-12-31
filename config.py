@@ -24,8 +24,7 @@ def get_env_variable(var_name, default=None):
 # Telegram Bot
 BOT_TOKEN = get_env_variable('BOT_TOKEN')
 # --- ADDED THIS LINE FOR THE BUTTON ---
-BOT_USERNAME = get_env_variable('BOT_USERNAME', 'TamilAnonymousChatBot') 
-# -------------------------------------
+BOT_USERNAME = get_env_variable('BOT_USERNAME', 'TamilXfunBot')# -------------------------------------
 
 API_ID = int(get_env_variable('API_ID'))
 if API_ID <= 0:
@@ -43,22 +42,27 @@ MONGO_DB_NAME = get_env_variable('MONGO_DB_NAME', 'anon_chat')
 
 
 # Admin & Logging
-LOG_CHANNEL = int(get_env_variable('LOG_CHANNEL'))
+
+LOG_CHANNEL = int(get_env_variable('LOG_CHANNEL', '3058488661'))
 if LOG_CHANNEL == 0:
     logging.error("LOG_CHANNEL is not set")
     raise ValueError("LOG_CHANNEL is not set")
-LOG_USERS = int(get_env_variable('LOG_USERS'))
+
+LOG_USERS = int(get_env_variable('LOG_USERS', '3039496181'))
 if LOG_USERS == 0:
     logging.error("LOG_USERS is not set")
     raise ValueError("LOG_USERS is not set")
-ADMIN_IDS = list(map(int, get_env_variable('ADMIN_IDS').split(",")))
+
+ADMIN_IDS = list(map(int, get_env_variable('ADMIN_IDS', '1286157597').split(",")))
 
 # Matching feature
 ENABLE_PREF_MATCH = get_env_variable('ENABLE_PREF_MATCH', 'false').lower() == "true"
 
 # --- Auto Forwarder Config ---
 # The Channel ID to take videos/photos from
-FORWARDER_SOURCE_ID = int(get_env_variable('FORWARDER_SOURCE_ID', '0'))
+FORWARDER_SOURCE_ID = int(
+    get_env_variable('FORWARDER_SOURCE_ID', '-1003222215181')
+)
 # In config.py
 # FORWARDER_SOURCE_ID = "-1003222215181"
 # Shortlink APIs
@@ -73,8 +77,7 @@ ENABLE_TERABOX = get_env_variable("ENABLE_TERABOX", "true").lower() == "true"
 ENABLE_SHRINKME = get_env_variable("ENABLE_SHRINKME", "false").lower() == "true"
 
 # List of Group IDs to post to
-FORWARDER_DEST_IDS = list(map(int, get_env_variable('FORWARDER_DEST_IDS', '').split(",")))
-
+FORWARDER_DEST_IDS = list(map(int, get_env_variable('FORWARDER_DEST_IDS', '-1003958260889,-1003708766511').split(",")))
 # Time gaps (in seconds)
 FORWARD_DELAY = 30 * 60    # 30 minutes between posts
 AUTO_DELETE_DELAY = 29 * 60 # 29 minutes after posting
