@@ -178,13 +178,28 @@ async def menu_profile_cb(client, query):
 @Client.on_callback_query(filters.regex("^menu_help$"))
 async def menu_help_cb(client, query):
     help_text = (
-        "📜 **HELP & COMMANDS**\n\n"
-        "👥 **PUBLIC COMMANDS:**\n"
-        "• /search - Find a random partner\n"
-        "• /next - Skip current partner\n"
-        "• /end - Disconnect chat\n"
-        "• /profile - Edit your profile\n\n"
-        "⚙️ Use buttons below for more options."
+        "📚 **BOT GUIDE & COMMANDS**\n\n"
+        "👤 **PROFILE**\n"
+        "• /profile — Create or update your profile\n"
+        "• /myprofile — View your saved profile\n\n"
+        "🛡️ **GROUP ADMIN COMMANDS**\n"
+        "• /ai on | /ai off — Enable or disable AI (bot owner only)\n"
+        "• /spam on | /spam off — Toggle Spam Guard\n"
+        "• /autodelete on | /autodelete off — Toggle 1-hour media cleanup\n\n"
+        "🔐 **BOT ADMIN COMMANDS**\n"
+        "• /broadcast Your message — Send a text broadcast\n"
+        "• /status — View bot statistics\n"
+        "• /index https://t.me/channel/123 — Index channel media\n"
+        "• /stop — Stop the current indexing task\n"
+        "• /fstatus — View forwarder progress\n"
+        "• /insta_login — Generate Instagram login link\n"
+        "• /import_session <sessionid> — Import Instagram session\n"
+        "• /insta_post — Publish replied photo/video\n"
+        "• /insta_reel — Publish replied video as a Reel\n"
+        "• /insta_photo — Publish replied image(s)\n"
+        "• /repack new_pack_name \"New Title\" — Clone a sticker pack (reply to a sticker)\n\n"
+        "ℹ️ Admin commands are restricted to their configured admins.\n"
+        "⚙️ Use the buttons below for Bot Status and Admin Panel."
     )
 
     buttons = InlineKeyboardMarkup([
