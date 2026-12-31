@@ -38,13 +38,18 @@ async def safe_send(func, **kwargs):
 
         except FloodWait as e:
             wait_time = e.value + 1
-
-            print(
-                f"[WATERMARK] FloodWait: "
-                f"waiting {wait_time} seconds"
-            )
-
+            print(f"[WATERMARK] FloodWait: waiting {wait_time} seconds")
             await asyncio.sleep(wait_time)
+
+
+async def safe_delete(client, chat_id, message_ids):
+    """Delete originals only after their watermarked replacements were sent."""
+    try:
+        await client.delete_messages(chat_id, message_ids)
+        return True
+    except Exception as exc:
+        print(f"[WATERMARK] Original message deletion failed in {chat_id}: {exc}")
+        return False
 
 
 # ---------------- FONT ----------------
@@ -282,10 +287,8 @@ async def process_single_photo(client, message):
                 has_spoiler=True
             )
 
-            print(
-                f"[WATERMARK] Photo sent to "
-                f"source channel {destination}"
-            )
+            await safe_delete(client, destination, message.id)
+            print(f"[WATERMARK] Replaced photo {message.id} in {destination}")
 
     except Exception as exc:
         print(f"[PHOTO PROCESS ERROR] {exc}")
@@ -366,8 +369,12 @@ async def process_photo_album(client, messages):
             if not media:
                 return
 
-            if len(media) == 1:
+            # Do not remove any original album item if even one item failed processing.
+            if len(media) != len(messages):
+                print("[WATERMARK] Album incomplete; originals kept")
+                return
 
+            if len(media) == 1:
                 await safe_send(
                     client.send_photo,
                     chat_id=destination,
@@ -375,19 +382,19 @@ async def process_photo_album(client, messages):
                     caption=media[0].caption,
                     has_spoiler=True
                 )
-
             else:
-
                 await safe_send(
                     client.send_media_group,
                     chat_id=destination,
                     media=media
                 )
 
-            print(
-                f"[WATERMARK] Album sent to "
-                f"source channel {destination}"
+            await safe_delete(
+                client,
+                destination,
+                [item.id for item in messages]
             )
+            print(f"[WATERMARK] Replaced album ({len(messages)} items) in {destination}")
 
     except Exception as exc:
         print(f"[ALBUM PROCESS ERROR] {exc}")
@@ -484,10 +491,8 @@ async def process_gif(client, message):
                 caption=message.caption or ""
             )
 
-            print(
-                f"[WATERMARK] GIF sent to "
-                f"source channel {destination}"
-            )
+            await safe_delete(client, destination, message.id)
+            print(f"[WATERMARK] Replaced GIF {message.id} in {destination}")
 
     except Exception as exc:
         print(f"[GIF PROCESS ERROR] {exc}")
