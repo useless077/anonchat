@@ -63,6 +63,8 @@ ENABLE_PREF_MATCH = get_env_variable('ENABLE_PREF_MATCH', 'false').lower() == "t
 FORWARDER_SOURCE_ID = int(
     get_env_variable('FORWARDER_SOURCE_ID', '-1003222215181')
 )
+
+WATERMARK_SOURCE_IDS = list(map(int, get_env_variable('WATERMARK_SOURCE_IDS', '-1003766038135,-1002855422710,-1003072962833').replace(" ", "").split(",")))
 # In config.py
 # FORWARDER_SOURCE_ID = "-1003222215181"
 # Shortlink APIs
