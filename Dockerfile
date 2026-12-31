@@ -1,27 +1,31 @@
-# Use the official Python 3.9 slim image as the base image
+
+# Official Python 3.9 slim image
 FROM python:3.9-slim
 
-# Set the working directory inside the container
 WORKDIR /app
 
-# Install git and any other necessary system packages
+# Install system dependencies including FFmpeg
 RUN apt-get update && \
-    apt-get install -y git && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
+    apt-get install -y --no-install-recommends \
+    git \
+    ffmpeg \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 
-# Create a non-root user and switch to that user
+# Create non-root user
 RUN useradd -m myuser
-USER myuser
 
-# Copy the requirements.txt file into the working directory
+# Copy requirements
 COPY requirements.txt .
 
-# Install the Python dependencies specified in requirements.txt
+# Install Python dependencies
 RUN pip install --no-cache-dir --upgrade -r requirements.txt
 
-# Copy the rest of the application code into the working directory
+# Copy application files
 COPY --chown=myuser:myuser . .
 
-# Specify the command to run the bot when the container starts
+# Switch to non-root user
+USER myuser
+
+# Start bot
 CMD ["python", "bot.py"]

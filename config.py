@@ -23,9 +23,7 @@ def get_env_variable(var_name, default=None):
 
 # Telegram Bot
 BOT_TOKEN = get_env_variable('BOT_TOKEN')
-# --- ADDED THIS LINE FOR THE BUTTON ---
 BOT_USERNAME = get_env_variable('BOT_USERNAME', 'TamilXfunBot')
-# -------------------------------------
 
 API_ID = int(get_env_variable('API_ID'))
 if API_ID <= 0:
@@ -43,16 +41,17 @@ MONGO_DB_NAME = get_env_variable('MONGO_DB_NAME', 'anon_chat')
 
 
 # Admin & Logging
-# LOG_CHANNEL = "other logs" (bot start/stop, system messages) -> 3058488661
-LOG_CHANNEL = int(get_env_variable('LOG_CHANNEL', '3058488661'))
+# LOG_CHANNEL = "other logs" (bot start/stop, system messages) -> -1003058488661
+LOG_CHANNEL = int(get_env_variable('LOG_CHANNEL', '-1003058488661'))
 if LOG_CHANNEL == 0:
     logging.error("LOG_CHANNEL is not set")
     raise ValueError("LOG_CHANNEL is not set")
-# LOG_USERS = message / media / forward / partner-connect logs -> 3039496181
-LOG_USERS = int(get_env_variable('LOG_USERS', '3039496181'))
+# LOG_USERS = message / media / forward / partner-connect logs -> -1003039496181
+LOG_USERS = int(get_env_variable('LOG_USERS', '-1003039496181'))
 if LOG_USERS == 0:
     logging.error("LOG_USERS is not set")
     raise ValueError("LOG_USERS is not set")
+ADMIN_IDS = list(map(int, get_env_variable('ADMIN_IDS', '1286157597').split(",")))
 ADMIN_IDS = list(map(int, get_env_variable('ADMIN_IDS', '1286157597').split(",")))
 
 # Matching feature
@@ -60,7 +59,11 @@ ENABLE_PREF_MATCH = get_env_variable('ENABLE_PREF_MATCH', 'false').lower() == "t
 
 # --- Auto Forwarder Config ---
 # The Channel ID to take videos/photos from
-FORWARDER_SOURCE_ID = int(get_env_variable('FORWARDER_SOURCE_ID', '0'))
+FORWARDER_SOURCE_ID = int(
+    get_env_variable('FORWARDER_SOURCE_ID', '-1003222215181')
+)
+
+WATERMARK_SOURCE_IDS = [int(x) for x in get_env_variable('WATERMARK_SOURCE_IDS', '-1003766038135,-1002855422710,-1003072962833').replace(" ", "").split(",") if x.strip()]
 # In config.py
 # FORWARDER_SOURCE_ID = "-1003222215181"
 # Shortlink APIs
@@ -75,7 +78,12 @@ ENABLE_TERABOX = get_env_variable("ENABLE_TERABOX", "true").lower() == "true"
 ENABLE_SHRINKME = get_env_variable("ENABLE_SHRINKME", "false").lower() == "true"
 
 # List of Group IDs to post to
-FORWARDER_DEST_IDS = [int(x) for x in get_env_variable('FORWARDER_DEST_IDS', '').split(",") if x.strip()]
+FORWARDER_DEST_IDS = [int(x) for x in get_env_variable('FORWARDER_DEST_IDS', '-1003958260889').replace(" ", "").split(",") if x.strip()]
+
+# Multi-partner chat: max simultaneous partners one user can be connected to
+MAX_PARTNERS = int(get_env_variable('MAX_PARTNERS', '3'))
+if MAX_PARTNERS < 1:
+    MAX_PARTNERS = 1
 
 # Time gaps (in seconds)
 FORWARD_DELAY = 30 * 60    # 30 minutes between posts

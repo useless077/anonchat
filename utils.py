@@ -2,15 +2,16 @@ import random
 import asyncio
 import hashlib  # Required for duplicate check logic
 from pyrogram import Client, filters, enums
-from pyrogram.types import Message
 from pyrogram.errors import FloodWait
+from pyrogram.types import Message
 from datetime import datetime, timedelta
 import config
+from config import ADMIN_IDS
 from database.users import db
 
 # ----------------- Active Users / Sessions -----------------
 active_users = set()  # user_id
-sessions = {}         # user_id -> partner_id
+sessions = {}         # user_id -> set(partner_ids)  (multi-partner, symmetric)
 profile_timers = {}   # user_id -> asyncio.Task
 chat_timers = {}      # user_id -> datetime of last message
 waiting_users = set() # Move waiting_users here to avoid circular import
@@ -44,22 +45,41 @@ def add_user(user_id: int):
 
 def remove_user(user_id: int):
     active_users.discard(user_id)
-    partner_id = sessions.pop(user_id, None)
-    if partner_id:
-        sessions.pop(partner_id, None)
+    clear_partners(user_id)
     if user_id in profile_timers:
         profile_timers[user_id].cancel()
         profile_timers.pop(user_id, None)
     if user_id in chat_timers:
         chat_timers.pop(user_id, None)
 
-# ----------------- Partner Matching -----------------
+# ----------------- Partner Matching (multi-partner) -----------------
+def get_partners(user_id: int) -> set:
+    """Return the set of partner ids a user is currently connected with."""
+    return sessions.get(user_id, set())
+
 def set_partner(user1: int, user2: int):
-    """Force set two users as partners."""
-    sessions[user1] = user2
-    sessions[user2] = user1
+    """Connect two users as partners (adds an edge; existing partners stay)."""
+    sessions.setdefault(user1, set()).add(user2)
+    sessions.setdefault(user2, set()).add(user1)
     chat_timers[user1] = datetime.utcnow()
     chat_timers[user2] = datetime.utcnow()
+
+def remove_partner(user1: int, user2: int):
+    """Remove a single partner edge (all other partners stay connected)."""
+    for a, b in ((user1, user2), (user2, user1)):
+        s = sessions.get(a)
+        if s is not None:
+            s.discard(b)
+            if not s:
+                sessions.pop(a, None)
+                chat_timers.pop(a, None)
+
+def clear_partners(user_id: int) -> set:
+    """Disconnect a user from ALL partners; return the former partners."""
+    partners = sessions.pop(user_id, set())
+    for p in partners:
+        remove_partner(user_id, p)
+    return partners
 
 # ----------------- Timers -----------------
 async def start_profile_timer(user_id: int, send_message):
@@ -79,44 +99,64 @@ async def start_profile_timer(user_id: int, send_message):
 async def check_idle_chats(client: Client):
     """
     Loop to disconnect users after 30 minutes of inactivity.
-    This task must be started in main.py using asyncio.create_task.
+    Supports multi-partner sessions: an idle user is disconnected from ALL
+    of their partners; a partner who still has other partners keeps them.
     """
     print("[IDLE CHECKER] Started 30-minute idle chat checker...")
     while True:
         now = datetime.utcnow()
         to_remove = []
-        
+
         # Check all active chats
         for user_id, last_active in list(chat_timers.items()):
             if (now - last_active).total_seconds() > IDLE_CHAT_LIMIT:
-                partner_id = sessions.get(user_id)
-                
-                if partner_id:
-                    print(f"[IDLE CHECKER] Closing idle chat between {user_id} and {partner_id}")
-                    
+                partners = get_partners(user_id)
+
+                if partners:
+                    print(f"[IDLE CHECKER] Closing idle chats of {user_id} with {partners}")
+
+                    # 0. Remove the edges FIRST so remaining-partner checks below
+                    #    see the post-disconnect state.
+                    for p in partners:
+                        remove_partner(user_id, p)
+
+                    # 1. Notify the idle user
                     try:
-                        # 1. Notify both users
                         await client.send_message(user_id, "⚠️ **Chat closed due to 30 minutes of inactivity.**")
-                        await client.send_message(partner_id, "⚠️ **Chat closed due to 30 minutes of inactivity.**")
                     except Exception as e:
                         print(f"[IDLE CHECKER] Failed to notify user: {e}")
 
-                    # 2. Cleanup Database
+                    # 2. Notify every partner and clean up each connection
+                    for p in partners:
+                        try:
+                            await client.send_message(p, "⚠️ **Chat closed due to 30 minutes of inactivity.**")
+                        except Exception as e:
+                            print(f"[IDLE CHECKER] Failed to notify partner: {e}")
+
+                        try:
+                            await db.reset_partners(user_id, p)
+                        except Exception as e:
+                            print(f"[IDLE CHECKER] Failed to update DB: {e}")
+
+                        # A partner that still has other partners stays in those chats
+                        if not get_partners(p):
+                            try:
+                                await db.update_status(p, "idle")
+                            except Exception as e:
+                                print(f"[IDLE CHECKER] Failed to update partner status: {e}")
+
                     try:
-                        await db.reset_partners(user_id, partner_id)
                         await db.update_status(user_id, "idle")
-                        await db.update_status(partner_id, "idle")
                     except Exception as e:
                         print(f"[IDLE CHECKER] Failed to update DB: {e}")
 
                     # 3. Mark for removal from utils state
                     to_remove.append(user_id)
-                    to_remove.append(partner_id)
-        
+
         # 4. Cleanup Utils State
         for u in set(to_remove):
             remove_user(u)
-            
+
         await asyncio.sleep(60) # Check every minute
 
 # ----------------- Search Functions -----------------
@@ -207,9 +247,8 @@ async def cancel_search(user_id: int):
 
 def update_activity(user_id: int):
     chat_timers[user_id] = datetime.utcnow()
-    partner_id = sessions.get(user_id)
-    if partner_id:
-        chat_timers[partner_id] = datetime.utcnow()
+    for p in get_partners(user_id):
+        chat_timers[p] = datetime.utcnow()
 
 # ----------------- Auto-Delete Functions -----------------
 autodelete_enabled_chats = set()
@@ -257,6 +296,39 @@ async def safe_reply(message: Message, text: str, **kwargs):
 # ----------------- Utility Functions -----------------
 
 # --- NEW: Bot Permissions Helper ---
+async def is_group_admin(client: Client, message: Message) -> bool:
+    """
+    Checks if the sender of `message` is allowed to use admin commands.
+    Returns True for:
+      • Global bot admins (ADMIN_IDS)
+      • Anonymous group admins (message sent as the group itself)
+      • Regular group administrators / owners
+    Never raises — returns False on any error.
+    """
+    try:
+        user = message.from_user
+
+        # Global bot admins
+        if user and user.id in ADMIN_IDS:
+            return True
+
+        # Anonymous group admin (sent as the group; from_user = GroupAnonymousBot)
+        if message.sender_chat and message.sender_chat.id == message.chat.id:
+            return True
+
+        if not user:
+            return False
+
+        member = await client.get_chat_member(message.chat.id, user.id)
+        return member.status in (
+            enums.ChatMemberStatus.ADMINISTRATOR,
+            enums.ChatMemberStatus.OWNER
+        )
+    except Exception as e:
+        print(f"[ADMIN CHECK] Error: {e}")
+        return False
+
+
 async def check_bot_permissions(client: Client, chat_id: int) -> bool:
     """
     Checks if the bot has 'invite_users' and 'delete_messages' permissions 

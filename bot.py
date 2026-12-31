@@ -11,7 +11,8 @@ from utils import check_idle_chats, safe_reply
 # ✅ IMPORTS FOR AUTO FORWARDER
 from plugins.ai import load_ai_state, start_greeting_task
 from plugins.auto_forwarder import forward_worker
-from utils import load_autodelete_state 
+from plugins.spamguard import load_spamguard_state
+from utils import load_autodelete_state
 
 # Configure logging
 logging.basicConfig(
@@ -58,9 +59,10 @@ class Bot(Client):
             logging.info(f"Web server started on 0.0.0.0:{PORT}")
             
             # --- Load states ---
-            logging.info("Loading AI and Autodelete states from database...")
+            logging.info("Loading AI, Autodelete and SpamGuard states from database...")
             await load_ai_state()
-            await load_autodelete_state(self.database) 
+            await load_autodelete_state(self.database)
+            await load_spamguard_state()
             
             # --- Start AI Greeting ---
             logging.info("Starting AI greeting scheduler...")

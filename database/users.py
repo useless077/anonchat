@@ -1,13 +1,18 @@
+
 import asyncio
 import logging
-from typing import Optional, Dict, Any, List, Set
+from typing import Optional
+
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo.errors import OperationFailure
+
 from config import MONGO_URI, MONGO_DB_NAME
 
 logger = logging.getLogger(__name__)
 
+
 class Database:
+
     def __init__(self, mongo_uri: str, db_name: str):
         self.client = AsyncIOMotorClient(mongo_uri)
         self.db = self.client[db_name]
@@ -17,11 +22,13 @@ class Database:
         self.groups = self.db["groups"]
         self.ai_settings = self.db["ai_settings"]
         self.autodelete_settings = self.db["autodelete_settings"]
+        self.spamguard_settings = self.db["spamguard_settings"]
         self.insta_sessions = self.db["insta_sessions"]
         self.forwarder_checkpoint = self.db["forwarder_checkpoint"]
         self.cache_col = self.db["bot_cache"]
 
     # ================= CONNECTION =================
+
     async def connect(self):
         await self.client.server_info()
 
@@ -29,18 +36,29 @@ class Database:
         self.client.close()
 
     # ================= USERS =================
-    async def add_user(self, user_id: int, profile: Optional[dict] = None, user_type: str = "user"):
+
+    async def add_user(
+        self,
+        user_id: int,
+        profile: Optional[dict] = None,
+        user_type: str = "user"
+    ):
         existing = await self.users.find_one({"_id": user_id})
 
         if existing:
             update_fields = {}
+
             if profile is not None:
                 update_fields["profile"] = profile
+
             if user_type is not None:
                 update_fields["user_type"] = user_type
 
             if update_fields:
-                await self.users.update_one({"_id": user_id}, {"$set": update_fields})
+                await self.users.update_one(
+                    {"_id": user_id},
+                    {"$set": update_fields}
+                )
         else:
             await self.users.insert_one({
                 "_id": user_id,
@@ -64,6 +82,7 @@ class Database:
         return await self.users.count_documents({})
 
     # ================= STATUS =================
+
     async def update_status(self, user_id: int, status: str):
         await self.users.update_one(
             {"_id": user_id},
@@ -72,6 +91,7 @@ class Database:
         )
 
     # ================= PARTNERS =================
+
     async def set_partner(self, user_id: int, partner_id: int):
         await self.users.update_one(
             {"_id": user_id},
@@ -97,13 +117,16 @@ class Database:
                             session=session,
                             upsert=True
                         )
+
                         await self.users.update_one(
                             {"_id": user2_id},
                             {"$set": {"partner_id": user1_id}},
                             session=session,
                             upsert=True
                         )
+
                         return
+
                     except OperationFailure as e:
                         if e.has_error_label("TransientTransactionError"):
                             await asyncio.sleep(0.1)
@@ -119,10 +142,13 @@ class Database:
         )
 
     async def get_active_chats(self):
-        active_users = await self.users.count_documents({"partner_id": {"$ne": None}})
+        active_users = await self.users.count_documents(
+            {"partner_id": {"$ne": None}}
+        )
         return active_users // 2
 
     # ================= GROUPS =================
+
     async def add_group(self, chat_id: int, title: str):
         await self.groups.update_one(
             {"_id": chat_id},
@@ -141,6 +167,7 @@ class Database:
         return await self.groups.count_documents({})
 
     # ================= AI =================
+
     async def get_ai_status(self, chat_id: int):
         data = await self.ai_settings.find_one({"_id": chat_id})
         return bool(data and data.get("ai_enabled", False))
@@ -152,12 +179,12 @@ class Database:
             upsert=True
         )
 
-    # ✅ ADDED (missing earlier)
     async def get_all_ai_enabled_chats(self):
         cursor = self.ai_settings.find({"ai_enabled": True})
         return [doc["_id"] async for doc in cursor]
 
     # ================= AUTODELETE =================
+
     async def get_autodelete_status(self, chat_id: int):
         data = await self.autodelete_settings.find_one({"_id": chat_id})
         return bool(data and data.get("autodelete_enabled", False))
@@ -169,17 +196,42 @@ class Database:
             upsert=True
         )
 
-    # ✅ ADDED (missing earlier)
     async def get_all_autodelete_enabled_chats(self):
-        cursor = self.autodelete_settings.find({"autodelete_enabled": True})
+        cursor = self.autodelete_settings.find(
+            {"autodelete_enabled": True}
+        )
         return [doc["_id"] async for doc in cursor]
 
-    # ================= FORWARDER =================
+    # ================= SPAMGUARD =================
+
+    async def get_spamguard_status(self, chat_id: int):
+        data = await self.spamguard_settings.find_one({"_id": chat_id})
+        return bool(data and data.get("spamguard_enabled", False))
+
+    async def set_spamguard_status(self, chat_id: int, status: bool):
+        await self.spamguard_settings.update_one(
+            {"_id": chat_id},
+            {"$set": {"spamguard_enabled": status}},
+            upsert=True
+        )
+
+    async def get_all_spamguard_enabled_chats(self):
+        cursor = self.spamguard_settings.find(
+            {"spamguard_enabled": True}
+        )
+        return [doc["_id"] async for doc in cursor]
+
+    # ================= FORWARDER CHECKPOINT =================
+
     async def get_forwarder_checkpoint(self, source_id):
         try:
-            data = await self.forwarder_checkpoint.find_one({"_id": "forwarder_checkpoint"})
+            data = await self.forwarder_checkpoint.find_one(
+                {"_id": "forwarder_checkpoint"}
+            )
             return data.get(str(source_id), 0) if data else 0
-        except:
+
+        except Exception as e:
+            logger.error(f"[DB] Checkpoint read error: {e}")
             return 0
 
     async def save_forwarder_checkpoint(self, source_id, index):
@@ -189,43 +241,77 @@ class Database:
                 {"$set": {str(source_id): index}},
                 upsert=True
             )
-        except Exception as e:
-            print(f"[DB] Checkpoint error: {e}")
 
-    # ================= VIDEO CACHE =================
+        except Exception as e:
+            logger.error(f"[DB] Checkpoint save error: {e}")
+
+    # ================= VIDEO CACHE / AUTO FORWARDER =================
+
     async def get_video_list_db(self, source_id):
         try:
-            data = await self.cache_col.find_one({"_id": f"video_list_{source_id}"})
-            return list(data["ids"]) if data and "ids" in data else []
-        except:
+            data = await self.cache_col.find_one(
+                {"_id": f"video_list_{source_id}"}
+            )
+
+            if data and isinstance(data.get("ids"), list):
+                return data["ids"]
+
+            return []
+
+        except Exception as e:
+            logger.error(
+                f"[DB] Get video list error for {source_id}: {e}"
+            )
             return []
 
     async def save_video_list_db(self, source_id, video_ids):
         try:
             await self.cache_col.update_one(
                 {"_id": f"video_list_{source_id}"},
-                {"$set": {"ids": video_ids}},
+                {"$set": {"ids": list(set(video_ids))}},
                 upsert=True
             )
+
+            return True
+
         except Exception as e:
-            print(f"[DB] Save error: {e}")
+            logger.error(f"[DB] Save video list error: {e}")
+            return False
 
     async def append_video_id(self, source_id, msg_id):
         try:
-            await self.cache_col.update_one(
+            result = await self.cache_col.update_one(
                 {"_id": f"video_list_{source_id}"},
                 {"$addToSet": {"ids": msg_id}},
                 upsert=True
             )
+
+            # True = newly inserted
+            # False = already exists
+            return (
+                result.modified_count > 0
+                or result.upserted_id is not None
+            )
+
         except Exception as e:
-            print(f"[DB] Append error: {e}")
+            logger.error(f"[DB] Append video ID error: {e}")
+            return False
 
     # ================= MEDIA GROUP =================
+
     async def get_media_groups_db(self):
         try:
-            data = await self.cache_col.find_one({"_id": "processed_media_groups"})
-            return set(data["ids"]) if data and "ids" in data else set()
-        except:
+            data = await self.cache_col.find_one(
+                {"_id": "processed_media_groups"}
+            )
+
+            if data and isinstance(data.get("ids"), list):
+                return set(data["ids"])
+
+            return set()
+
+        except Exception as e:
+            logger.error(f"[DB] Get media groups error: {e}")
             return set()
 
     async def add_media_group_db(self, group_id):
@@ -235,9 +321,14 @@ class Database:
                 {"$addToSet": {"ids": group_id}},
                 upsert=True
             )
+
+            return True
+
         except Exception as e:
-            print(f"[DB] Media group error: {e}")
+            logger.error(f"[DB] Media group error: {e}")
+            return False
 
 
 # ================= INSTANCE =================
+
 db = Database(MONGO_URI, MONGO_DB_NAME)

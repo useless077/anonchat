@@ -7,10 +7,13 @@ from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from pyrogram.errors import FloodWait, UserIsBlocked, UserIsBot
 import config
-from utils import (    
+from utils import (
     add_user,
     remove_user,
     set_partner,
+    remove_partner,
+    clear_partners,
+    get_partners,
     update_activity,
     sessions,
     start_profile_timer,
@@ -18,7 +21,7 @@ from utils import (
     check_partner_wait,
     send_search_progress,
     cancel_search,
-    waiting_users, 
+    waiting_users,
     schedule_deletion,
     AUTO_DELETE_DELAY
 )
@@ -65,6 +68,84 @@ def is_personal_info(text: str) -> bool:
     if not text:
         return False
     return any(p.search(text) for p in PERSONAL_INFO_PATTERNS)
+
+# ----------------- Multi-Partner Disconnect -----------------
+async def disconnect_partner(client, user_id, partner_id, partner_note=None):
+    """Disconnect ONE partner edge cleanly: DB reset, partner notification,
+    connection-banner cleanup. Other partners of both users stay connected."""
+    remove_partner(user_id, partner_id)
+    waiting_users.discard(user_id)
+
+    try:
+        await db.reset_partners(user_id, partner_id)
+    except Exception as e:
+        print(f"[DISCONNECT] DB reset failed for {user_id}/{partner_id}: {e}")
+
+    if not get_partners(partner_id):
+        try:
+            await db.update_status(partner_id, "idle")
+        except Exception as e:
+            print(f"[DISCONNECT] Status update failed for {partner_id}: {e}")
+
+    if partner_id in connection_messages:
+        try:
+            await client.delete_messages(partner_id, [connection_messages[partner_id]])
+            connection_messages.pop(partner_id, None)
+        except Exception:
+            pass
+
+    if partner_note:
+        try:
+            await client.send_message(partner_id, partner_note)
+        except UserIsBlocked:
+            print(f"[DISCONNECT] {partner_id} has blocked the bot.")
+        except Exception as e:
+            print(f"[DISCONNECT] Could not notify {partner_id}: {e}")
+
+async def end_all_chats(client, user_id, partner_note=None):
+    """Disconnect the user from ALL their partners (multi-partner safe)."""
+    partners = clear_partners(user_id)
+    waiting_users.discard(user_id)
+
+    if user_id in connection_messages:
+        try:
+            await client.delete_messages(user_id, [connection_messages[user_id]])
+            connection_messages.pop(user_id, None)
+        except Exception:
+            pass
+
+    for pid in partners:
+        # A partner that still has other partners keeps those chats
+        remove_partner(user_id, pid)
+        try:
+            await db.reset_partners(user_id, pid)
+        except Exception as e:
+            print(f"[END_ALL] DB reset failed for {user_id}/{pid}: {e}")
+        if not get_partners(pid):
+            try:
+                await db.update_status(pid, "idle")
+            except Exception as e:
+                print(f"[END_ALL] Status update failed for {pid}: {e}")
+        if pid in connection_messages:
+            try:
+                await client.delete_messages(pid, [connection_messages[pid]])
+                connection_messages.pop(pid, None)
+            except Exception:
+                pass
+        if partner_note:
+            try:
+                await client.send_message(pid, partner_note)
+            except UserIsBlocked:
+                print(f"[END_ALL] {pid} has blocked the bot.")
+            except Exception as e:
+                print(f"[END_ALL] Could not notify {pid}: {e}")
+
+    try:
+        await db.update_status(user_id, "idle")
+    except Exception as e:
+        print(f"[END_ALL] Status update failed for {user_id}: {e}")
+
+    return partners
 
 # ----------------- Profile -----------------
 @Client.on_message(filters.private & filters.command("profile"))
@@ -181,34 +262,42 @@ async def cancel_search_cmd(client, message):
         await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ ʀɪɢʜᴛ ɴᴏᴡ.**")
 
 # ----------------- Search Partner -----------------
-@Client.on_message(filters.command("search"))
-async def search_command(client: Client, message: Message):
-    user_id = message.from_user.id
+async def _search_reply(client, user_id, message, text):
+    """Reply in the search flow: via the triggering message when available,
+    otherwise directly to the user's chat (button-triggered searches).
+    Returns the sent Message so the search animation can edit it."""
+    if message is not None:
+        return await message.reply_text(text)
+    return await client.send_message(user_id, text)
 
-    # Allow bot to trigger for buttons
-    if message.from_user.is_bot:
-        if len(message.command) > 1:
-            user_id = int(message.command[1])
-        else:
-            return
-
+async def start_search(client: Client, user_id: int, message: Message = None):
+    """Core partner search. Also used by /next and the connection buttons —
+    so no dummy message object is ever needed. Multi-partner aware: a user
+    with fewer than MAX_PARTNERS partners can search for an EXTRA partner
+    without losing their current chats."""
     if user_id in search_flood and (datetime.utcnow() - search_flood[user_id]).total_seconds() < 3:
         print(f"[SEARCH] User {user_id} is spamming /search command. Ignoring.")
         return
 
     search_flood[user_id] = datetime.utcnow()
-    
+
     async with waiting_lock:
-        if user_id in sessions:
-            await message.reply_text("**ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ɪɴ ᴀ ᴄʜᴀᴛ. ᴜꜱᴇ /ᴇɴᴅ ᴛᴏ ʟᴇᴀᴠᴇ ꜰɪʀꜱᴛ.**")
+        current_partners = get_partners(user_id)
+        if len(current_partners) >= config.MAX_PARTNERS:
+            await _search_reply(client, user_id, message,
+                f"**ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴄʜᴀᴛᴛɪɴɢ ᴡɪᴛʜ ᴛʜᴇ ᴍᴀxɪᴍᴜᴍ ᴏꜰ {config.MAX_PARTNERS} ᴘᴀʀᴛɴᴇʀꜱ. ᴜꜱᴇ /ᴇɴᴅ ᴛᴏ ʟᴇᴀᴠᴇ ꜰɪʀꜱᴛ.**")
             return
         if user_id in waiting_users:
-            await message.reply_text("**ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ... ᴘʟᴇᴀꜱᴇ ᴡᴇᴀɪᴛ.**")
+            await _search_reply(client, user_id, message,
+                "**ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ... ᴘʟᴇᴀꜱᴇ ᴡᴇᴀɪᴛ.**")
             return
 
         waiting_users.add(user_id)
         # Store the message object to edit it later
-        search_msg = await message.reply_text("🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ...**")
+        if current_partners:
+            search_msg = await _search_reply(client, user_id, message, "🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀɴ ᴇxᴛʀᴀ ᴘᴀʀᴛɴᴇʀ...**")
+        else:
+            search_msg = await _search_reply(client, user_id, message, "🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ...**")
 
         # Start the timeout task
         asyncio.create_task(check_partner_wait(client, user_id, search_msg))
@@ -226,7 +315,14 @@ async def search_command(client: Client, message: Message):
                     pass
 
                 set_partner(user1_id, user2_id)
-                await db.set_partners_atomic(user1_id, user2_id)
+                # The DB partner_id field only mirrors single-partner chats
+                # (used for restart recovery). Multi-partner connections live
+                # in memory only — stale DB values are cleared instead.
+                if len(get_partners(user1_id)) == 1 and len(get_partners(user2_id)) == 1:
+                    await db.set_partners_atomic(user1_id, user2_id)
+                else:
+                    await db.reset_partner(user1_id)
+                    await db.reset_partner(user2_id)
                 await db.update_status(user1_id, "chatting")
                 await db.update_status(user2_id, "chatting")
 
@@ -314,17 +410,19 @@ async def search_command(client: Client, message: Message):
                 client.loop.create_task(log_pairing())
 
             except UserIsBlocked:
-                print(f"[SEARCH] User {user1_id} or {user_id} has blocked the bot.")
-                sessions.pop(user1_id, None)
-                sessions.pop(user2_id, None)
+                print(f"[SEARCH] User {user1_id} or {user2_id} has blocked the bot.")
+                remove_partner(user1_id, user2_id)
+                waiting_users.discard(user1_id)
+                waiting_users.discard(user2_id)
                 await db.reset_partners(user1_id, user2_id)
                 await db.update_status(user1_id, "idle")
                 await db.update_status(user2_id, "idle")
 
             except UserIsBot:
                 print(f"[SEARCH] Tried to pair with a bot.")
-                sessions.pop(user1_id, None)
-                sessions.pop(user2_id, None)
+                remove_partner(user1_id, user2_id)
+                waiting_users.discard(user1_id)
+                waiting_users.discard(user2_id)
                 await db.reset_partners(user1_id, user2_id)
 
             except FloodWait as e:
@@ -333,8 +431,9 @@ async def search_command(client: Client, message: Message):
 
             except Exception as e:
                 print(f"[SEARCH] Error during pairing {user1_id} and {user2_id}: {e}")
-                sessions.pop(user1_id, None)
-                sessions.pop(user2_id, None)
+                remove_partner(user1_id, user2_id)
+                waiting_users.discard(user1_id)
+                waiting_users.discard(user2_id)
                 await db.reset_partners(user1_id, user2_id)
                 try:
                     await client.send_message(user1_id, "❌ **ᴀɴ ᴇʀʀᴏʀ ᴏᴄᴄᴜᴍʀᴇᴅ. ᴘʟᴇᴀꜱᴇ ᴛʀʏ ꜱᴇᴀʀᴄʜɪɴɢ ᴀɢᴀɪɴ.**")
@@ -343,128 +442,54 @@ async def search_command(client: Client, message: Message):
                     await client.send_message(user2_id, "❌ **ᴀɴ ᴇʀʀᴏʀ ᴏᴄᴄᴜᴍʀᴇᴅ. ᴘʟᴇᴀꜱᴇ ᴛʀʏ ꜱᴇᴀʀᴄʜɪɴɢ ᴀɢᴇɴ.**")
                 except Exception: pass
 
+@Client.on_message(filters.command("search"))
+async def search_command(client: Client, message: Message):
+    user_id = message.from_user.id
+
+    # Allow bot to trigger for buttons
+    if message.from_user.is_bot:
+        if len(message.command) > 1:
+            user_id = int(message.command[1])
+        else:
+            return
+
+    await start_search(client, user_id, message)
+
 # ----------------- Callbacks for Connection Buttons (FIXED) -----------------
 @Client.on_callback_query(filters.regex("^menu_next$"))
 async def menu_next_cb(client, query):
-    """Triggered from 'Next' button. Directly executes the logic."""
-    # FIX: Changed query.from_user_id to query.from_user.id
-    user_id = query.from_user.id 
-    
-    partner_id = sessions.pop(user_id, None)
+    """Triggered from 'Next' button. Skips ALL current partners (multi-partner
+    safe) and starts a fresh search via the shared start_search helper."""
+    user_id = query.from_user.id
 
-    if partner_id:
-        # 1. Cleanup State & DB
-        sessions.pop(partner_id, None)
-        await db.reset_partners(user_id, partner_id)
-        await db.update_status(user_id, "idle")
-        await db.update_status(partner_id, "idle")
-        waiting_users.discard(user_id)
-        waiting_users.discard(partner_id)
-        remove_user(user_id)
-        remove_user(partner_id)
-
-        # 2. Delete of "Connected..." message for User 1 if it exists
-        if user_id in connection_messages:
-            try:
-                await client.delete_messages(user_id, [connection_messages[user_id]])
-                connection_messages.pop(user_id, None)
-            except Exception:
-                pass
-        
-        # 3. Send disconnect messages
+    partners = get_partners(user_id)
+    if partners:
+        await end_all_chats(
+            client, user_id,
+            partner_note="❌ **Your partner has left the chat. Use /search to find a new partner**"
+        )
         await client.send_message(user_id, "🔄 **Searching for next partner...**")
-        await client.send_message(partner_id, "❌ **Your partner has left the chat. Use /search to find a new partner**")
-
-        # 4. Trigger Search directly (Better than dummy message)
-        # We call the search logic here to avoid sending a "..." message that flashes on screen
-        async with waiting_lock:
-            if user_id not in sessions and user_id not in waiting_users:
-                waiting_users.add(user_id)
-                search_msg = await client.send_message(user_id, "🔍 **Searching for a partner...**")
-                asyncio.create_task(check_partner_wait(client, user_id, search_msg))
-                asyncio.create_task(send_search_progress(client, user_id, search_msg))
-
-                # Pairing Logic (Simplified duplicate of search_command to avoid side effects)
-                if len(waiting_users) > 1:
-                    user1_id = waiting_users.pop()
-                    user2_id = waiting_users.pop()
-                    
-                    # Avoid pairing with self if race condition occurs
-                    if user1_id == user2_id:
-                         waiting_users.add(user1_id)
-                         return
-
-                    try:
-                        await search_msg.delete()
-                    except Exception:
-                        pass
-
-                    set_partner(user1_id, user2_id)
-                    await db.set_partners_atomic(user1_id, user2_id)
-                    await db.update_status(user1_id, "chatting")
-                    await db.update_status(user2_id, "chatting")
-
-                    # Send pairing notifications... (Triggers logic inside search_command if needed, 
-                    # but for stability we keep it simple or call search_command with a valid stub)
-                    
-                    # Fallback to calling search command if you prefer the full logic reuse
-                    # We construct a stub message object to satisfy the function signature
-                    # But here we just let the user wait since the logic above started the wait task.
-        
+        await query.answer()
+        await start_search(client, user_id)
     else:
         await query.answer("You are not chatting with anyone.")
-        await client.send_message(user_id, "⚠️ **You are not in a chat. Starting new search...**")
-        # Start search if not chatting
-        await search_command(client, await client.get_messages(user_id, 0)) # Dummy trigger
+        await start_search(client, user_id)
 
 
 @Client.on_callback_query(filters.regex("^menu_end$"))
 async def menu_end_cb(client, query):
-    """Triggered from 'End' button. Directly executes the logic."""
-    # FIX: Access user via query object
+    """Triggered from 'End' button. Ends ALL chats of the user (multi-partner
+    safe) and notifies every partner."""
     user_id = query.from_user.id
-    
-    # 1. Check if chatting
-    partner_id = sessions.get(user_id)
-    if not partner_id:
-        user = await db.get_user(user_id)
-        partner_id = user.get("partner_id") if user else None
-    
-    if partner_id:
-        # 2. Cleanup DB & State
-        await db.reset_partners(user_id, partner_id)
-        await db.update_status(user_id, "idle")
-        await db.update_status(partner_id, "idle")
-        sessions.pop(user_id, None)
-        sessions.pop(partner_id, None)
-        waiting_users.discard(user_id)
-        waiting_users.discard(partner_id)
 
-        # 3. Delete "Connected..." messages
-        if user_id in connection_messages:
-            try:
-                await client.delete_messages(user_id, [connection_messages[user_id]])
-                connection_messages.pop(user_id, None)
-            except Exception:
-                pass
-        
-        if partner_id in connection_messages:
-            try:
-                await client.delete_messages(partner_id, [connection_messages[partner_id]])
-                connection_messages.pop(partner_id, None)
-            except Exception:
-                pass
-
-        # 4. Send disconnect messages
+    partners = get_partners(user_id)
+    if partners:
+        await end_all_chats(
+            client, user_id,
+            partner_note="❌ **Your partner has disconnected. Use /search to find new partner.**"
+        )
         await client.send_message(user_id, "❌ **You disconnected from the chat. Use /search to find new partner.**")
-        
-        try:
-            await client.send_message(partner_id, "❌ **Your partner has disconnected. Use /search to find new partner.**")
-        except UserIsBlocked:
-            print(f"[menu_end] Could not notify {partner_id}, they have blocked the bot.")
-        except Exception as e:
-            print(f"[menu_end] Could not notify partner {partner_id}: {e}")
-            
+        await query.answer()
     else:
         # FIX: 'message' is not defined in callbacks. Use client.send_message
         await query.answer("You are not connected to anyone.")
@@ -474,69 +499,40 @@ async def menu_end_cb(client, query):
 @Client.on_message(filters.private & filters.command("next"))
 async def next_cmd(client, message):
     user_id = message.from_user.id
-    partner_id = sessions.pop(user_id, None)
-    if partner_id:
-        # --- DELETE CONNECTION MESSAGE FOR BOTH ---
-        # User 1's connection message
-        if user_id in connection_messages:
-            try:
-                await client.delete_messages(user_id, [connection_messages[user_id]])
-                connection_messages.pop(user_id, None)
-            except Exception:
-                pass
-        
-        # User 2's connection message
-        if partner_id in connection_messages:
-            try:
-                await client.delete_messages(partner_id, [connection_messages[partner_id]])
-                connection_messages.pop(partner_id, None)
-            except Exception:
-                pass
-
-        # Disconnect logic
-        sessions.pop(partner_id, None)
-        await db.reset_partners(user_id, partner_id)
-        await db.update_status(user_id, "idle")
-        await db.update_status(partner_id, "idle")
-        waiting_users.discard(user_id)
-        waiting_users.discard(partner_id)
-        remove_user(user_id)
-        remove_user(partner_id)
-
+    partners = get_partners(user_id)
+    if partners:
+        # Log the skip for every partner being cut
         try:
-            user_objects = await client.get_users([user_id, partner_id])
-            user_obj, partner_obj = user_objects[0], user_objects[1]
-            
+            user_objects = await client.get_users([user_id] + sorted(partners))
+            user_obj = user_objects[0]
+            partner_objs = user_objects[1:]
+
             def format_user_info(user):
                 username = f"@{user.username}" if user.username else "No Username"
                 return f"<a href='tg://user?id={user.id}'>{user.first_name}</a> ({username}) `[ID: {user.id}]`"
 
+            partner_list = "\n".join(f"👤 **ꜱᴋɪᴘᴘᴇᴅ:** {format_user_info(p)}" for p in partner_objs)
             log_text = (
-                f"⏭️ **ᴘᴀʀᴛɴᴇʀ ꜱᴋɪᴘᴘᴘᴇᴅ**\n\n"
+                f"⏭️ **ᴘᴀʀᴛɴᴇʀ ꜱᴋɪᴘᴘᴇᴅ**\n\n"
                 f"👤 **ᴜꜱᴇʀ:** {format_user_info(user_obj)}\n"
-                f"👤 **ꜱᴋᴇᴘᴘᴘᴇᴅ ᴘᴀʀᴛɴɴᴇʀ:** {format_user_info(partner_obj)}"
+                f"{partner_list}"
             )
-            
+
             async def log_skip():
                 try:
-                    await client.send_message(config.LOG_CHANNEL, log_text, parse_mode=enums.ParseMode.HTML)
+                    await client.send_message(config.LOG_USERS, log_text, parse_mode=enums.ParseMode.HTML)
                 except Exception as e:
                     print(f"[NEXT_CMD] Failed to log skip: {e}")
-            
+
             client.loop.create_task(log_skip())
         except Exception as e:
             print(f"[NEXT_CMD] Could not fetch user info for logging: {e}")
 
-        # Notify users
-        await client.send_message(user_id, "🔄 **ꜱᴇᴀʀᴄʜɪɴɴɢ ꜰᴏʀ ɴᴇxᴛ ᴍᴀʀᴛɴɴᴇʀ...**")
-        await client.send_message(partner_id, "❌ **ʏᴏᴜʀ ᴘᴀʀᴛɴᴇʀ ʟᴇꜰᴛ.**")
-        
-        # Call search_command
-        await search_command(client, message)
-    else:
-        await search_command(client, message)
+        # Disconnect from ALL partners (multi-partner safe)
+        await end_all_chats(client, user_id, partner_note="❌ **ʏᴏᴜʀ ᴘᴀʀᴛɴᴇʀ ʟᴇꜰᴛ.**")
+        await client.send_message(user_id, "🔄 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ɴᴇxᴛ ᴍᴀʀᴛɴᴇʀ...**")
 
-
+    await start_search(client, user_id, message)
 
 @Client.on_message(filters.private & filters.command("end"))
 async def end_chat(client: Client, message: Message):
@@ -544,52 +540,29 @@ async def end_chat(client: Client, message: Message):
         return
 
     user_id = message.from_user.id
-    partner_id = sessions.get(user_id)
-    if not partner_id:
-        user = await db.get_user(user_id)
-        partner_id = user.get("partner_id") if user else None
+    partners = get_partners(user_id)
 
-    if partner_id:
-        # --- DELETE CONNECTION MESSAGE ---
-        if user_id in connection_messages:
-            try:
-                await client.delete_messages(user_id, [connection_messages[user_id]])
-                connection_messages.pop(user_id, None)
-            except Exception: pass
-            
-        if partner_id in connection_messages:
-            try:
-                await client.delete_messages(partner_id, [connection_messages[partner_id]])
-                connection_messages.pop(partner_id, None)
-            except Exception: pass
-
-        # Disconnect logic
-        await db.reset_partners(user_id, partner_id)
-        await db.update_status(user_id, "idle")
-        await db.update_status(partner_id, "idle")
-        sessions.pop(user_id, None)
-        sessions.pop(partner_id, None)
-        waiting_users.discard(user_id)
-        waiting_users.discard(partner_id)
-
+    if partners:
+        # Log the end for every partner
         try:
-            # Log the action
-            user_objects = await client.get_users([user_id, partner_id])
-            user_obj, partner_obj = user_objects[0], user_objects[1]
+            user_objects = await client.get_users([user_id] + sorted(partners))
+            user_obj = user_objects[0]
+            partner_objs = user_objects[1:]
 
             def format_user_info(user):
                 username = f"@{user.username}" if user.username else "No Username"
-                return f"<a href='tg://user?id={user.id}'>{user.first_name}</a> ({username}) `[ID: {user_id}]`"
+                return f"<a href='tg://user?id={user.id}'>{user.first_name}</a> ({username}) `[ID: {user.id}]`"
 
+            partner_list = "\n".join(f"👤 **ᴇɴᴅᴇᴅ ᴡɪᴛʜ:** {format_user_info(p)}" for p in partner_objs)
             log_text = (
                 f"🔌 **ᴄʜᴀᴛ ᴇɴᴅᴇᴅ**\n\n"
                 f"👤 **ᴜꜱᴇʀ:** {format_user_info(user_obj)}\n"
-                f"👤 **ᴡɪᴛʜ ᴍᴀʀᴛɴɴ�ʀ:** {format_user_info(partner_obj)}"
+                f"{partner_list}"
             )
 
             async def log_end():
                 try:
-                    await client.send_message(config.LOG_CHANNEL, log_text, parse_mode=enums.ParseMode.HTML)
+                    await client.send_message(config.LOG_USERS, log_text, parse_mode=enums.ParseMode.HTML)
                 except Exception as e:
                     print(f"[END_CHAT] Failed to log end: {e}")
 
@@ -597,19 +570,12 @@ async def end_chat(client: Client, message: Message):
         except Exception as e:
             print(f"[END_CHAT] Could not fetch user info for logging: {e}")
 
-        # Send disconnect messages
-        await client.send_message(user_id, "❌ **ʏᴏᴜ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ ꜰʀᴏᴍ ᴛʜᴇ ᴄʜᴀᴛ.**")
-        
-        try:
-            await client.send_message(partner_id, "❌ **ʏᴏᴜʀ ᴍᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴇᴄᴛᴇᴅ.**")
-        except UserIsBlocked:
-            print(f"[end_chat] Could not notify {partner_id}, they have blocked the bot.")
-        except Exception as e:
-            print(f"[end_chat] Could not notify partner {partner_id}: {e}")
-            
+        # Disconnect from ALL partners (multi-partner safe)
+        await end_all_chats(client, user_id, partner_note="❌ **ʏᴏᴜʀ ᴍᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ.**")
+        await message.reply_text("❌ **ʏᴏᴜ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ ꜰʀᴏᴍ ᴀʟʟ ᴄʜᴀᴛꜱ. ᴜꜱᴇ /ꜱᴇᴀʀᴄʜ ꜰᴏʀ ᴀ ɴᴇᴡ ᴘᴀʀᴛɴᴇʀ.**")
     else:
         waiting_users.discard(user_id)
-        sessions.pop(user_id, None)
+        clear_partners(user_id)
         await db.update_status(user_id, "idle")
         await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴛᴏ ᴀɴʏᴏɴᴇ.**")
 
@@ -618,10 +584,10 @@ async def end_chat(client: Client, message: Message):
 @Client.on_message(filters.private, group=2)
 async def relay_all(client: Client, message: Message):
     user_id = message.from_user.id
-    
+
     if message.text and message.text.startswith('/'):
         return
-        
+
     if user_id in profile_states:
         return
 
@@ -632,24 +598,26 @@ async def relay_all(client: Client, message: Message):
     if not message.text:
         client.loop.create_task(schedule_deletion(client, message.chat.id, [message.id], delay=AUTO_DELETE_DELAY))
 
-    partner_id = sessions.get(user_id)
-    if not partner_id:
+    partner_ids = get_partners(user_id)
+    if not partner_ids:
+        # DB fallback (single-partner restart recovery): restore only if
+        # BOTH sides still point at each other, so a stale DB value can
+        # never route a message to the wrong person.
         user_db = await db.get_user(user_id)
-        partner_id = user_db.get("partner_id") if user_db else None
-        if partner_id:
-            partner_user = await db.get_user(partner_id)
+        db_partner = user_db.get("partner_id") if user_db else None
+        if db_partner:
+            partner_user = await db.get_user(db_partner)
             if partner_user and partner_user.get("partner_id") == user_id:
-                sessions[user_id] = partner_id
-                sessions[partner_id] = user_id
+                set_partner(user_id, db_partner)
+                partner_ids = get_partners(user_id)
                 # Session restored from DB: start the idle timer immediately
                 # so the 30-minute auto-disconnect applies to it too.
                 update_activity(user_id)
             else:
                 await db.reset_partner(user_id)
-                partner_id = None
 
-    if not partner_id:
-        await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴ�ᴛ ᴄᴏɴɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴɴᴇʀ. ᴜꜱᴇ /search.**")
+    if not partner_ids:
+        await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴ�ᴛ ᴄᴏɴɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴᴇʀ. ᴜꜱᴇ /ꜱᴇᴀʀᴄʜ.**")
         return
 
     # --- Personal information policy filter ---
@@ -657,55 +625,72 @@ async def relay_all(client: Client, message: Message):
     # a mobile number, user ID, link or @mention, and warn the sender.
     text_content = message.text or message.caption or ""
     if is_personal_info(text_content):
-        print(f"[POLICY] Blocked personal info from {user_id} to {partner_id}")
+        print(f"[POLICY] Blocked personal info from {user_id} to {partner_ids}")
         await message.reply_text(PERSONAL_INFO_WARNING)
         return
 
-    try:
-        relayed_message = await message.copy(chat_id=partner_id)
+    # --- Multi-partner relay ---
+    # The message is delivered to EVERY partner of the user — and ONLY to
+    # those partners: a partner of the user never receives messages meant
+    # for someone else (no cross messages). Each delivery is independent,
+    # so one failing partner never affects delivery to the others.
+    dead_partners = []
+    delivered = False
 
-        # Silent 1-hour auto-delete for the relayed copy.
-        # (The incoming copy is already scheduled at the top of this handler.)
-        if not message.text:
-            client.loop.create_task(schedule_deletion(client, partner_id, [relayed_message.id], delay=AUTO_DELETE_DELAY))
-
-        async def add_reaction():
+    for pid in sorted(partner_ids):
+        try:
+            relayed_message = await message.copy(chat_id=pid)
+            delivered = True
+            # Silent 1-hour auto-delete for the relayed copy.
+            if not message.text:
+                client.loop.create_task(schedule_deletion(client, pid, [relayed_message.id], delay=AUTO_DELETE_DELAY))
+        except FloodWait as e:
+            print(f"[relay_all] FloodWait: {e.value}s. Waiting...")
+            await asyncio.sleep(e.value)
             try:
-                random_emoji = random.choice(REACTION_EMOJIS)         
-                await message.react(random_emoji)
-            except Exception:
-                pass
-        client.loop.create_task(add_reaction())
-        update_activity(user_id)
-        update_activity(partner_id)
+                relayed_message = await message.copy(chat_id=pid)
+                delivered = True
+                if not message.text:
+                    client.loop.create_task(schedule_deletion(client, pid, [relayed_message.id], delay=AUTO_DELETE_DELAY))
+            except Exception as e2:
+                print(f"[relay_all] Relay to {pid} failed after FloodWait: {e2}")
+                dead_partners.append(pid)
+        except (UserIsBlocked, UserIsBot) as e:
+            print(f"[relay_all] Partner {pid} unreachable ({type(e).__name__}). Removing this partner only.")
+            dead_partners.append(pid)
+        except Exception as e:
+            print(f"[relay_all] Relay to {pid} failed: {e}")
+            dead_partners.append(pid)
 
-    except FloodWait as e:
-        print(f"[relay_all] FloodWait: {e.value}s. Waiting...")
-        await asyncio.sleep(e.value)
-        relayed_message = await message.copy(chat_id=partner_id)
-        if not message.text:
-            client.loop.create_task(schedule_deletion(client, partner_id, [relayed_message.id], delay=AUTO_DELETE_DELAY))
+    # Drop only the partners that failed — the others keep chatting
+    for pid in dead_partners:
+        await disconnect_partner(
+            client, user_id, pid,
+            partner_note="❌ **ᴄᴏɴɴᴇᴄᴛɪᴏɴ ʟᴏꜱᴛ. ᴜꜱᴇ /ꜱᴇᴀʀᴄʜ ꜰᴏʀ ᴀ ɴᴇᴡ ᴘᴀʀᴛɴᴇʀ.**"
+        )
 
-    except UserIsBlocked:
-        print(f"[relay_all] User {partner_id} has blocked the bot. Ending chat.")
-        await client.send_message(user_id, "❌ **ʏᴏᴜʀ ᴍᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴇᴅ.**")
-        sessions.pop(user_id, None)
-        sessions.pop(partner_id, None)
-        await db.reset_partners(user_id, partner_id)
-        await db.update_status(user_id, "idle")
-        await db.update_status(partner_id, "idle")
+    if dead_partners:
+        remaining = len(get_partners(user_id))
+        try:
+            if remaining == 0:
+                await client.send_message(user_id, "❌ **ʏᴏᴜʀ ᴍᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ. ᴜꜱᴇ /ꜱᴇᴀʀᴄʜ ꜰᴏʀ ᴀ ɴᴇᴡ ᴘᴀʀᴛɴᴇʀ.**")
+                await db.update_status(user_id, "idle")
+            else:
+                await client.send_message(user_id, f"❌ **ᴏɴᴇ ᴘᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ. {remaining} ᴘᴀʀᴛɴᴇʀ(ꜱ) ꜱᴛɪʟʟ ᴄʜᴀᴛᴛɪɴɢ.**")
+        except Exception as e:
+            print(f"[relay_all] Could not notify user about dropped partner: {e}")
 
-    except Exception as e:
-        print(f"[relay_all] Relay failed for {user_id}: {e}")
-        await client.send_message(user_id, "❌ **ᴍᴇꜱꜱᴀɢᴇ ꜰᴀɪʟᴇᴅ. ᴄᴏɴɴɴᴇᴄᴛɪᴏɴ ᴇɴᴅᴅ. ᴜꜱ /search ᴛᴏ ꜰɪɴ� ᴀ ɴ�ᴡ ᴍᴀʀᴛɴɴᴇʀ.**")
-        sessions.pop(user_id, None)
-        await db.update_status(user_id, "idle")
-        if partner_id:
-            await client.send_message(partner_id, "❌ **ᴄᴏɴɴᴇᴄᴛɪᴏɴ ʟᴏꜱᴛ ᴅᴜᴇ ᴛᴏ ᴀɴ ᴇʀʀᴏʀ. ᴜꜱ /search ᴛᴏ ꜰɪɴᴅ ᴀ ɴ�ᴡ ᴍᴀʀᴛɴᴇʀ.**")
-            sessions.pop(partner_id, None)
-            await db.reset_partners(user_id, partner_id)
-            await db.update_status(partner_id, "idle")
+    if not delivered and not get_partners(user_id):
         return
+
+    async def add_reaction():
+        try:
+            random_emoji = random.choice(REACTION_EMOJIS)
+            await message.react(random_emoji)
+        except Exception:
+            pass
+    client.loop.create_task(add_reaction())
+    update_activity(user_id)
 
     try:
         client.loop.create_task(log_message(client, user_id, message.from_user.first_name, message))

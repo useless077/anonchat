@@ -7,3 +7,4 @@ aiohttp>=3.8.0
 TgCrypto
 instagrapi>=1.19.2
 aiofiles
+Pillow>=10.0.0
