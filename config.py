@@ -77,7 +77,7 @@ ENABLE_TERABOX = get_env_variable("ENABLE_TERABOX", "true").lower() == "true"
 ENABLE_SHRINKME = get_env_variable("ENABLE_SHRINKME", "false").lower() == "true"
 
 # List of Group IDs to post to
-FORWARDER_DEST_IDS = list(map(int, get_env_variable('FORWARDER_DEST_IDS', '-1003958260889,-1003708766511').split(",")))
+FORWARDER_DEST_IDS = list(map(int, get_env_variable('FORWARDER_DEST_IDS', '-1003958260889').split(",")))
 # Time gaps (in seconds)
 FORWARD_DELAY = 30 * 60    # 30 minutes between posts
 AUTO_DELETE_DELAY = 29 * 60 # 29 minutes after posting
