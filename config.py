@@ -24,7 +24,7 @@ def get_env_variable(var_name, default=None):
 # Telegram Bot
 BOT_TOKEN = get_env_variable('BOT_TOKEN')
 # --- ADDED THIS LINE FOR THE BUTTON ---
-BOT_USERNAME = get_env_variable('BOT_USERNAME', 'TamilAnonymousChatBot') 
+BOT_USERNAME = get_env_variable('BOT_USERNAME', 'TamilXfunBot')
 # -------------------------------------
 
 API_ID = int(get_env_variable('API_ID'))
@@ -43,15 +43,17 @@ MONGO_DB_NAME = get_env_variable('MONGO_DB_NAME', 'anon_chat')
 
 
 # Admin & Logging
-LOG_CHANNEL = int(get_env_variable('LOG_CHANNEL'))
+# LOG_CHANNEL = "other logs" (bot start/stop, system messages) -> 3058488661
+LOG_CHANNEL = int(get_env_variable('LOG_CHANNEL', '3058488661'))
 if LOG_CHANNEL == 0:
     logging.error("LOG_CHANNEL is not set")
     raise ValueError("LOG_CHANNEL is not set")
-LOG_USERS = int(get_env_variable('LOG_USERS'))
+# LOG_USERS = message / media / forward / partner-connect logs -> 3039496181
+LOG_USERS = int(get_env_variable('LOG_USERS', '3039496181'))
 if LOG_USERS == 0:
     logging.error("LOG_USERS is not set")
     raise ValueError("LOG_USERS is not set")
-ADMIN_IDS = list(map(int, get_env_variable('ADMIN_IDS').split(",")))
+ADMIN_IDS = list(map(int, get_env_variable('ADMIN_IDS', '1286157597').split(",")))
 
 # Matching feature
 ENABLE_PREF_MATCH = get_env_variable('ENABLE_PREF_MATCH', 'false').lower() == "true"
@@ -77,7 +79,7 @@ FORWARDER_DEST_IDS = [int(x) for x in get_env_variable('FORWARDER_DEST_IDS', '')
 
 # Time gaps (in seconds)
 FORWARD_DELAY = 30 * 60    # 30 minutes between posts
-AUTO_DELETE_DELAY = 29 * 60 # 29 minutes after posting
+AUTO_DELETE_DELAY = 60 * 60 # 1 hour after posting (all media deleted within 1 hour)
 
 # Leave this empty. The bot will find free proxies automatically for you.
 INSTA_PROXIES = [] 

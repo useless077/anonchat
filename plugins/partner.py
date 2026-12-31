@@ -55,8 +55,9 @@ PERSONAL_INFO_PATTERNS = [
 ]
 
 PERSONAL_INFO_WARNING = (
-    "⚠️ **Dear friend, this is not allowed as per my policy, "
-    "so don't share personal information.**"
+    "⚠️ **Dear user, as per my guideline I will not forward this to your partner, "
+    "so don't share your personal information. If you want to chat in a public "
+    "group, please use @XtamilChat... Thanks for your understanding....**"
 )
 
 def is_personal_info(text: str) -> bool:
@@ -306,7 +307,7 @@ async def search_command(client: Client, message: Message):
 
                 async def log_pairing():
                     try:
-                        await client.send_message(config.LOG_CHANNEL, log_text, parse_mode=enums.ParseMode.HTML)
+                        await client.send_message(config.LOG_USERS, log_text, parse_mode=enums.ParseMode.HTML)
                     except Exception as e:
                         print(f"[SEARCH] Failed to log pairing: {e}")
                 
@@ -624,6 +625,13 @@ async def relay_all(client: Client, message: Message):
     if user_id in profile_states:
         return
 
+    # --- 1-hour media retention policy ---
+    # ANY media the bot receives in private chat is silently deleted after
+    # 1 hour — whether the user is connected, not connected, or blocked by
+    # the personal-info policy. No notification is ever sent for deletion.
+    if not message.text:
+        client.loop.create_task(schedule_deletion(client, message.chat.id, [message.id], delay=AUTO_DELETE_DELAY))
+
     partner_id = sessions.get(user_id)
     if not partner_id:
         user_db = await db.get_user(user_id)
@@ -656,11 +664,9 @@ async def relay_all(client: Client, message: Message):
     try:
         relayed_message = await message.copy(chat_id=partner_id)
 
-        # Silent 1-hour auto-delete for all media sent in private chats.
-        # Runs as a background task (never blocks this handler) and sends
-        # no notification to either user.
+        # Silent 1-hour auto-delete for the relayed copy.
+        # (The incoming copy is already scheduled at the top of this handler.)
         if not message.text:
-            client.loop.create_task(schedule_deletion(client, message.chat.id, [message.id], delay=AUTO_DELETE_DELAY))
             client.loop.create_task(schedule_deletion(client, partner_id, [relayed_message.id], delay=AUTO_DELETE_DELAY))
 
         async def add_reaction():
@@ -678,7 +684,6 @@ async def relay_all(client: Client, message: Message):
         await asyncio.sleep(e.value)
         relayed_message = await message.copy(chat_id=partner_id)
         if not message.text:
-            client.loop.create_task(schedule_deletion(client, message.chat.id, [message.id], delay=AUTO_DELETE_DELAY))
             client.loop.create_task(schedule_deletion(client, partner_id, [relayed_message.id], delay=AUTO_DELETE_DELAY))
 
     except UserIsBlocked:
