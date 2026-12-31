@@ -185,7 +185,7 @@ async def menu_help_cb(client, query):
         "🛡️ **GROUP ADMIN COMMANDS**\n"
         "• /ai on | /ai off — Enable or disable AI (bot owner only)\n"
         "• /spam on | /spam off — Toggle Spam Guard\n"
-        "• /autodelete on | /autodelete off — Toggle 1-hour media cleanup\n"
+        "• /autodelete on | /autodelete off — Toggle media cleanup\n"
         "• /gpic — Reply to a photo to set the group photo\n"
         "• /ban — Reply to a user to ban them\n"
         "• /unban USER_ID — Unban a user from this group\n\n"
