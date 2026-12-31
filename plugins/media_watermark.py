@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageSequence
 from pyrogram import Client, filters
-from pyrogram.types import Message
+from pyrogram.types import InputMediaPhoto, Message
 
 from config import FORWARDER_DEST_IDS, WATERMARK_SOURCE_IDS
 
@@ -15,6 +15,10 @@ WATERMARK_OPACITY = 230
 WATERMARK_MARGIN = 18
 WATERMARK_FONT_SIZE = 28
 GIF_MAX_FRAMES = 500
+
+# Album collection
+album_messages = {}
+album_tasks = {}
 
 
 def _font(size):
@@ -59,7 +63,6 @@ def _watermark(image):
 
     if total_w > width - WATERMARK_MARGIN * 2:
         scale = (width - WATERMARK_MARGIN * 2) / total_w
-
         font = _font(max(10, int(font.size * scale)))
 
         box = draw.textbbox(
@@ -132,7 +135,6 @@ def _watermark(image):
 def watermark_photo(src, dst):
     with Image.open(src) as im:
         result = _watermark(im.convert("RGB"))
-
         result.convert("RGB").save(
             dst,
             "JPEG",
@@ -143,15 +145,17 @@ def watermark_photo(src, dst):
 
 def watermark_gif(src, dst):
     with Image.open(src) as im:
+
+        if not getattr(im, "is_animated", False):
+            raise ValueError("Not an animated GIF")
+
         frames = []
         durations = []
         loop = im.info.get("loop", 0)
 
         for index, frame in enumerate(ImageSequence.Iterator(im)):
             if index >= GIF_MAX_FRAMES:
-                raise ValueError(
-                    f"GIF exceeds {GIF_MAX_FRAMES} frames"
-                )
+                raise ValueError("GIF frame limit exceeded")
 
             frames.append(
                 _watermark(frame.convert("RGBA")).convert("RGB")
@@ -165,7 +169,7 @@ def watermark_gif(src, dst):
             )
 
         if not frames:
-            raise ValueError("No GIF frames found")
+            raise ValueError("No GIF frames")
 
         frames[0].save(
             dst,
@@ -179,112 +183,212 @@ def watermark_gif(src, dst):
         )
 
 
-@Client.on_message(
-    filters.channel & (
-        filters.photo |
-        filters.animation |
-        filters.document
-    ),
-    group=20
-)
-async def watermark_channel_media(
-    client: Client,
-    message: Message
-):
+async def process_photo_album(client, messages):
+    messages = sorted(messages, key=lambda m: m.id)
+
     try:
-        if message.chat.id not in WATERMARK_SOURCE_IDS:
-            return
+        with tempfile.TemporaryDirectory(
+            prefix="anonchat_album_"
+        ) as folder:
 
-        is_photo = bool(message.photo)
+            media = []
 
-        is_gif = bool(message.animation) or (
-            bool(message.document)
-            and (message.document.mime_type or "").lower()
-            == "image/gif"
-        )
-
-        if not (is_photo or is_gif):
-            return
-
-        for destination in FORWARDER_DEST_IDS:
-
-            try:
-                # Check channel access only.
-                # Actual send permission is checked by Telegram
-                # during send_photo / send_animation.
-                try:
-                    await client.get_chat(destination)
-                except Exception as exc:
-                    print(
-                        f"[MEDIA WATERMARK] Cannot access "
-                        f"{destination}: {exc}"
-                    )
+            for index, message in enumerate(messages):
+                if not message.photo:
                     continue
 
-                with tempfile.TemporaryDirectory(
-                    prefix="anonchat_wm_"
-                ) as folder:
+                source = Path(folder) / f"input_{index}.jpg"
+                output = Path(folder) / f"output_{index}.jpg"
 
-                    source = Path(folder) / (
-                        "input.gif" if is_gif else "input.jpg"
-                    )
-
-                    output = Path(folder) / (
-                        "output.gif" if is_gif else "output.jpg"
-                    )
-
-                    downloaded = await message.download(
-                        file_name=str(source)
-                    )
-
-                    if not downloaded:
-                        raise RuntimeError(
-                            "Telegram media download failed"
-                        )
-
-                    if is_gif:
-
-                        await asyncio.to_thread(
-                            watermark_gif,
-                            downloaded,
-                            str(output)
-                        )
-
-                        await client.send_animation(
-                            chat_id=destination,
-                            animation=str(output),
-                            caption=message.caption or ""
-                        )
-
-                    else:
-
-                        await asyncio.to_thread(
-                            watermark_photo,
-                            downloaded,
-                            str(output)
-                        )
-
-                        await client.send_photo(
-                            chat_id=destination,
-                            photo=str(output),
-                            caption=message.caption or "",
-                            has_spoiler=True
-                        )
-
-                    print(
-                        f"[MEDIA WATERMARK] Success: "
-                        f"{message.chat.id}/{message.id} "
-                        f"-> {destination}"
-                    )
-
-            except Exception as exc:
-                print(
-                    f"[MEDIA WATERMARK ERROR] "
-                    f"{message.chat.id}/{message.id} "
-                    f"-> {destination}: {exc}"
+                downloaded = await message.download(
+                    file_name=str(source)
                 )
 
+                if not downloaded:
+                    continue
+
+                await asyncio.to_thread(
+                    watermark_photo,
+                    downloaded,
+                    str(output)
+                )
+
+                caption = (
+                    message.caption or ""
+                    if not media
+                    else ""
+                )
+
+                media.append(
+                    InputMediaPhoto(
+                        media=str(output),
+                        caption=caption,
+                        has_spoiler=True
+                    )
+                )
+
+            if not media:
+                return
+
+            for destination in FORWARDER_DEST_IDS:
+                try:
+                    if len(media) == 1:
+                        await client.send_photo(
+                            chat_id=destination,
+                            photo=media[0].media,
+                            caption=media[0].caption,
+                            has_spoiler=True
+                        )
+                    else:
+                        await client.send_media_group(
+                            chat_id=destination,
+                            media=media
+                        )
+
+                except Exception as exc:
+                    print(
+                        f"[ALBUM FORWARD ERROR] "
+                        f"{destination}: {exc}"
+                    )
+
     except Exception as exc:
-        print(
-            f"[MEDIA WATERMARK HANDLER ERROR] {exc}"
-        )
+        print(f"[ALBUM PROCESS ERROR] {exc}")
+
+
+async def collect_album(client, message):
+    group_id = message.media_group_id
+
+    if not group_id:
+        await process_single_photo(client, message)
+        return
+
+    key = (message.chat.id, group_id)
+
+    album_messages.setdefault(key, []).append(message)
+
+    old_task = album_tasks.get(key)
+
+    if old_task:
+        old_task.cancel()
+
+    async def delayed_process():
+        try:
+            await asyncio.sleep(1.5)
+
+            messages = album_messages.pop(key, [])
+            album_tasks.pop(key, None)
+
+            if messages:
+                await process_photo_album(client, messages)
+
+        except asyncio.CancelledError:
+            pass
+
+    album_tasks[key] = asyncio.create_task(delayed_process())
+
+
+async def process_single_photo(client, message):
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="anonchat_photo_"
+        ) as folder:
+
+            source = Path(folder) / "input.jpg"
+            output = Path(folder) / "output.jpg"
+
+            downloaded = await message.download(
+                file_name=str(source)
+            )
+
+            if not downloaded:
+                return
+
+            await asyncio.to_thread(
+                watermark_photo,
+                downloaded,
+                str(output)
+            )
+
+            for destination in FORWARDER_DEST_IDS:
+                try:
+                    await client.send_photo(
+                        chat_id=destination,
+                        photo=str(output),
+                        caption=message.caption or "",
+                        has_spoiler=True
+                    )
+
+                except Exception as exc:
+                    print(
+                        f"[PHOTO FORWARD ERROR] "
+                        f"{destination}: {exc}"
+                    )
+
+    except Exception as exc:
+        print(f"[PHOTO PROCESS ERROR] {exc}")
+
+
+async def process_gif(client, message):
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="anonchat_gif_"
+        ) as folder:
+
+            source = Path(folder) / "input.gif"
+            output = Path(folder) / "output.gif"
+
+            downloaded = await message.download(
+                file_name=str(source)
+            )
+
+            if not downloaded:
+                return
+
+            await asyncio.to_thread(
+                watermark_gif,
+                downloaded,
+                str(output)
+            )
+
+            for destination in FORWARDER_DEST_IDS:
+                try:
+                    await client.send_animation(
+                        chat_id=destination,
+                        animation=str(output),
+                        caption=message.caption or ""
+                    )
+
+                except Exception as exc:
+                    print(
+                        f"[GIF FORWARD ERROR] "
+                        f"{destination}: {exc}"
+                    )
+
+    except Exception as exc:
+        print(f"[GIF PROCESS ERROR] {exc}")
+
+
+@Client.on_message(
+    filters.channel & filters.photo,
+    group=20
+)
+async def watermark_photos(client, message):
+    if message.chat.id not in WATERMARK_SOURCE_IDS:
+        return
+
+    await collect_album(client, message)
+
+
+@Client.on_message(
+    filters.channel & filters.document,
+    group=20
+)
+async def watermark_gif_documents(client, message):
+    if message.chat.id not in WATERMARK_SOURCE_IDS:
+        return
+
+    # Ignore videos and all non-GIF documents silently.
+    if (message.document.mime_type or "").lower() != "image/gif":
+        return
+
+    await process_gif(client, message)
