@@ -45,19 +45,15 @@ CUSTOM_CAPTION_TEXT = (
 
 processed_media_groups = {}
 
-# Keep the latest forwarded post per destination group.
-previous_forwarded = {}
-
-
 # ================================
 # AUTO DELETE
 # ================================
-async def delete_previous_after_delay(client, chat_id, message_id):
-    """Delete the previous forwarded post 5 minutes after its replacement is sent."""
+async def delete_after_delay(client, chat_id, message_id):
+    """Delete each forwarded post AUTO_DELETE_DELAY after it was sent."""
     await asyncio.sleep(AUTO_DELETE_DELAY)
     try:
         await client.delete_messages(chat_id, message_id)
-        print(f"[AUTO DELETE] Deleted previous post {message_id} in {chat_id}")
+        print(f"[AUTO DELETE] Deleted forwarded post {message_id} in {chat_id}")
     except Exception as exc:
         print(f"[AUTO DELETE ERROR] {chat_id}/{message_id}: {exc}")
 
@@ -142,16 +138,12 @@ async def forward_worker(client: Client):
                         has_spoiler=True
                     )
 
-                    previous = previous_forwarded.get(chat_id)
-                    if previous:
-                        previous_id = previous
-                        asyncio.create_task(
-                            delete_previous_after_delay(
-                                client, chat_id, previous_id
-                            )
-                        )
-
-                    previous_forwarded[chat_id] = sent.id
+                    # Schedule deletion for this exact post immediately.
+                    # This also ensures the last post is deleted even if no newer
+                    # post arrives in the destination group.
+                    asyncio.create_task(
+                        delete_after_delay(client, chat_id, sent.id)
+                    )
 
                     # LOG
                     try:
