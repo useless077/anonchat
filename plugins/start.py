@@ -186,24 +186,13 @@ async def menu_help_cb(client, query):
         "• /ai on | /ai off — Enable or disable AI (bot owner only)\n"
         "• /spam on | /spam off — Toggle Spam Guard\n"
         "• /autodelete on | /autodelete off — Toggle 1-hour media cleanup\n\n"
-        "🔐 **BOT ADMIN COMMANDS**\n"
-        "• /broadcast Your message — Send a text broadcast\n"
-        "• /status — View bot statistics\n"
-        "• /index https://t.me/channel/123 — Index channel media\n"
-        "• /stop — Stop the current indexing task\n"
-        "• /fstatus — View forwarder progress\n"
-        "• /insta_login — Generate Instagram login link\n"
-        "• /import_session <sessionid> — Import Instagram session\n"
-        "• /insta_post — Publish replied photo/video\n"
-        "• /insta_reel — Publish replied video as a Reel\n"
-        "• /insta_photo — Publish replied image(s)\n"
-        "• /repack new_pack_name \"New Title\" — Clone a sticker pack (reply to a sticker)\n\n"
-        "ℹ️ Admin commands are restricted to their configured admins.\n"
-        "⚙️ Use the buttons below for Bot Status and Admin Panel."
+        "ℹ️ Bot-owner commands are available only to configured bot admins.\n"
+        "⚙️ Use the buttons below for Bot Status, Admin Commands and Admin Panel."
     )
 
     buttons = InlineKeyboardMarkup([
         [InlineKeyboardButton("📊 Bot Status", callback_data="bot_status")],
+        [InlineKeyboardButton("🔐 Admin Commands", callback_data="admin_commands")],
         [InlineKeyboardButton("⚙️ Admin Panel", callback_data="admin_panel")],
         [InlineKeyboardButton("🔙 Back", callback_data="back_to_start")]
     ])
@@ -213,6 +202,33 @@ async def menu_help_cb(client, query):
         await query.answer()
     except Exception as e:
         print(f"[START] Error editing help: {e}")
+
+@Client.on_callback_query(filters.regex("^admin_commands$"))
+async def admin_commands_cb(client, query):
+    if query.from_user.id not in config.ADMIN_IDS:
+        await query.answer("❌ Bot admins only!", show_alert=True)
+        return
+
+    commands_text = (
+        "🔐 **BOT ADMIN COMMANDS**\\n\\n"
+        "• /broadcast Your message — Send a broadcast\\n"
+        "• /status — View bot statistics\\n"
+        "• /index https://t.me/channel/123 — Index channel media\\n"
+        "• /stop — Stop the current indexing task\\n"
+        "• /fstatus — View forwarder progress\\n"
+        "• /insta_login — Generate Instagram login link\\n"
+        "• /import_session <sessionid> — Import Instagram session\\n"
+        "• /insta_post — Publish replied photo/video\\n"
+        "• /insta_reel — Publish replied video as a Reel\\n"
+        "• /insta_photo — Publish replied image(s)\\n"
+        "• /repack new_pack_name \\"New Title\\" — Clone a sticker pack\\n\\n"
+        "🔒 This section is visible to configured bot admins only."
+    )
+    buttons = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔙 Back to Help", callback_data="menu_help")]
+    ])
+    await query.message.edit_caption(commands_text, reply_markup=buttons, parse_mode=enums.ParseMode.MARKDOWN)
+    await query.answer()
 
 @Client.on_callback_query(filters.regex("^bot_status$"))
 async def bot_status_cb(client, query):
@@ -249,18 +265,10 @@ async def admin_panel_cb(client, query):
     user_id = query.from_user.id
     chat_id = query.message.chat.id
 
-    # Permission Check
-    if query.message.chat.type in [enums.ChatType.GROUP, enums.ChatType.SUPERGROUP]:
-        member = await client.get_chat_member(chat_id, user_id)
-        if member.status not in [enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER]:
-            await query.answer("❌ Admins only!", show_alert=True)
-            return
-    else:
-        # PM Check
-        if user_id != config.OWNER_ID: # Assuming you have OWNER_ID in config, otherwise use a list
-            # If you use ADMIN_IDS list, do: if user_id not in ADMIN_IDS:
-            await query.answer("❌ Owner only!", show_alert=True)
-            return
+    # Only configured bot admins can open the bot control panel.
+    if user_id not in config.ADMIN_IDS:
+        await query.answer("❌ Bot admins only!", show_alert=True)
+        return
 
     text = (
         "⚙️ **ADMIN CONTROL PANEL**\n\n"
@@ -285,6 +293,9 @@ async def admin_panel_cb(client, query):
 async def admin_broadcast_cb(client, query):
     """Step 1: Ask for broadcast message."""
     user_id = query.from_user.id
+    if user_id not in config.ADMIN_IDS:
+        await query.answer("❌ Bot admins only!", show_alert=True)
+        return
     
     text = (
         "📢 **Broadcast Mode**\n\n"
@@ -305,6 +316,9 @@ async def admin_broadcast_cb(client, query):
 async def admin_ai_cb(client, query):
     """Step 1: Ask for Group ID."""
     user_id = query.from_user.id
+    if user_id not in config.ADMIN_IDS:
+        await query.answer("❌ Bot admins only!", show_alert=True)
+        return
     text = (
         "🤖 **Manage AI**\n\n"
         "Send the **Group ID** where you want to Toggle AI.\n\n"
