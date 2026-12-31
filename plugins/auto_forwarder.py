@@ -5,7 +5,6 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from config import (
     FORWARDER_DEST_IDS,
     FORWARD_DELAY,
-    AUTO_DELETE_DELAY,
     ADMIN_IDS,
     LOG_USERS
 )
@@ -45,16 +44,21 @@ CUSTOM_CAPTION_TEXT = (
 
 processed_media_groups = {}
 
+# Keep the latest forwarded post per destination group.
+previous_forwarded = {}
+
 
 # ================================
 # AUTO DELETE
 # ================================
-async def delete_after_delay(client, chat_id, message_id):
-    await asyncio.sleep(AUTO_DELETE_DELAY)
+async def delete_previous_after_delay(client, chat_id, message_id):
+    """Delete the previous forwarded post 5 minutes after its replacement is sent."""
+    await asyncio.sleep(5 * 60)
     try:
         await client.delete_messages(chat_id, message_id)
-    except:
-        pass
+        print(f"[AUTO DELETE] Deleted previous post {message_id} in {chat_id}")
+    except Exception as exc:
+        print(f"[AUTO DELETE ERROR] {chat_id}/{message_id}: {exc}")
 
 
 # ================================
@@ -137,7 +141,16 @@ async def forward_worker(client: Client):
                         has_spoiler=True
                     )
 
-                    asyncio.create_task(delete_after_delay(client, chat_id, sent.id))
+                    previous = previous_forwarded.get(chat_id)
+                    if previous:
+                        previous_id = previous
+                        asyncio.create_task(
+                            delete_previous_after_delay(
+                                client, chat_id, previous_id
+                            )
+                        )
+
+                    previous_forwarded[chat_id] = sent.id
 
                     # LOG
                     try:
