@@ -506,7 +506,8 @@ def watermark_animation_video(src, dst):
     command = [
         "ffmpeg", "-y", "-i", str(src),
         "-vf",
-        "drawtext=text='@xTamilGroup':fontcolor=white@0.5:fontsize=28:"
+        "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
+        "text='@xTamilGroup':fontcolor=white@0.5:fontsize=28:"
         "box=1:boxcolor=black@0.5:boxborderw=8:"
         "x=w-tw-18:y=h-th-80",
         "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
@@ -572,31 +573,38 @@ async def watermark_photos(client, message):
     )
 
 
-# ---------------- GIF DOCUMENT HANDLER ----------------
+# ---------------- GIF / TELEGRAM ANIMATION HANDLER ----------------
 
 @Client.on_message(
-    filters.channel & filters.animation,
+    filters.channel,
     group=20
 )
 async def watermark_telegram_animations(client, message):
+    """Handle both Telegram animation media and GIF files sent as documents."""
     if message.chat.id not in WATERMARK_SOURCE_IDS:
         return
 
-    await process_animation_video(client, message)
+    # Telegram-native GIF-style animation (usually delivered as MP4).
+    if message.animation:
+        await process_animation_video(client, message)
+        return
 
-
-@Client.on_message(
-    filters.channel & filters.document,
-    group=20
-)
-async def watermark_gif_documents(client, message):
-    if message.chat.id not in WATERMARK_SOURCE_IDS:
+    if not message.document:
         return
 
     mime_type = (message.document.mime_type or "").lower()
     file_name = (message.document.file_name or "").lower()
+    attributes = getattr(message.document, "attributes", []) or []
+    is_animated_document = any(
+        attribute.__class__.__name__ == "DocumentAttributeAnimated"
+        for attribute in attributes
+    )
 
-    # Native GIF files use Pillow; Telegram MP4-style animations use FFmpeg.
     if mime_type == "image/gif" or file_name.endswith(".gif"):
         print(f"[WATERMARK] GIF document received from {message.chat.id}")
         await process_gif(client, message)
+    elif is_animated_document or (
+        mime_type == "video/mp4" and file_name.startswith("animation")
+    ):
+        print(f"[WATERMARK] MP4-style animation received from {message.chat.id}")
+        await process_animation_video(client, message)
