@@ -308,7 +308,7 @@ async def send_mixed_response(client: Client, chat_id: int, message_id: int, tex
 # ==========================================================
 #  MAIN AI RESPONDER (FIXED FOR COMPLETE AUTO-DELETE)
 # ==========================================================
-@Client.on_message(filters.group & ~filters.command(["ai", "autodelete", "spam", "start", "search", "next", "end", "myprofile", "profile", "cancel"]))
+@Client.on_message(filters.group & ~filters.command(["ai", "autodelete", "spam", "start", "search", "next", "end", "myprofile", "profile", "cancel", "gpic", "ban", "unban", "gban", "ungban", "unglobalban", "repack"]))
 async def ai_responder(client: Client, message: Message):
     if not groq_client:
         return
