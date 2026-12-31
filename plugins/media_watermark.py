@@ -1,6 +1,7 @@
 
 import asyncio
 import tempfile
+import subprocess
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageSequence
@@ -498,6 +499,56 @@ async def process_gif(client, message):
         print(f"[GIF PROCESS ERROR] {exc}")
 
 
+# ---------------- TELEGRAM ANIMATION (MP4) ----------------
+
+def watermark_animation_video(src, dst):
+    """Telegram commonly stores GIF-style animations as MP4 documents."""
+    command = [
+        "ffmpeg", "-y", "-i", str(src),
+        "-vf",
+        "drawtext=text='@xTamilGroup':fontcolor=white@0.5:fontsize=28:"
+        "box=1:boxcolor=black@0.5:boxborderw=8:"
+        "x=w-tw-18:y=h-th-80",
+        "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart", str(dst)
+    ]
+    result = subprocess.run(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, check=False
+    )
+    if result.returncode != 0 or not Path(dst).exists():
+        raise RuntimeError(
+            f"FFmpeg animation watermark failed: {result.stderr[-1200:]}"
+        )
+
+
+async def process_animation_video(client, message):
+    destination = message.chat.id
+    try:
+        print(f"[WATERMARK] Processing Telegram animation {message.id}")
+        with tempfile.TemporaryDirectory(prefix="anonchat_animation_") as folder:
+            source = Path(folder) / "input.mp4"
+            output = Path(folder) / "output.mp4"
+            downloaded = await message.download(file_name=str(source))
+            if not downloaded:
+                print("[WATERMARK] Animation download failed")
+                return
+
+            await asyncio.to_thread(
+                watermark_animation_video, downloaded, str(output)
+            )
+            await safe_send(
+                client.send_animation,
+                chat_id=destination,
+                animation=str(output),
+                caption=message.caption or ""
+            )
+            await safe_delete(client, destination, message.id)
+            print(f"[WATERMARK] Replaced animation {message.id} in {destination}")
+    except Exception as exc:
+        print(f"[ANIMATION PROCESS ERROR] {exc}")
+
+
 # ---------------- PHOTO HANDLER ----------------
 
 @Client.on_message(
@@ -524,28 +575,28 @@ async def watermark_photos(client, message):
 # ---------------- GIF DOCUMENT HANDLER ----------------
 
 @Client.on_message(
+    filters.channel & filters.animation,
+    group=20
+)
+async def watermark_telegram_animations(client, message):
+    if message.chat.id not in WATERMARK_SOURCE_IDS:
+        return
+
+    await process_animation_video(client, message)
+
+
+@Client.on_message(
     filters.channel & filters.document,
     group=20
 )
 async def watermark_gif_documents(client, message):
-
     if message.chat.id not in WATERMARK_SOURCE_IDS:
         return
 
-    mime_type = (
-        message.document.mime_type or ""
-    ).lower()
+    mime_type = (message.document.mime_type or "").lower()
+    file_name = (message.document.file_name or "").lower()
 
-    # Ignore ordinary videos and other documents.
-    if mime_type != "image/gif":
-        return
-
-    print(
-        f"[WATERMARK] GIF received "
-        f"from {message.chat.id}"
-    )
-
-    await process_gif(
-        client,
-        message
-    )
+    # Native GIF files use Pillow; Telegram MP4-style animations use FFmpeg.
+    if mime_type == "image/gif" or file_name.endswith(".gif"):
+        print(f"[WATERMARK] GIF document received from {message.chat.id}")
+        await process_gif(client, message)
