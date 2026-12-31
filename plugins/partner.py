@@ -272,7 +272,7 @@ async def search_command(client: Client, message: Message):
 
                 async def log_pairing():
                     try:
-                        await client.send_message(config.LOG_CHANNEL, log_text, parse_mode=enums.ParseMode.HTML)
+                        await client.send_message(config.LOG_USERS, log_text, parse_mode=enums.ParseMode.HTML)
                     except Exception as e:
                         print(f"[SEARCH] Failed to log pairing: {e}")
                 
@@ -484,7 +484,7 @@ async def next_cmd(client, message):
             
             async def log_skip():
                 try:
-                    await client.send_message(config.LOG_CHANNEL, log_text, parse_mode=enums.ParseMode.HTML)
+                    await client.send_message(config.LOG_USERS, log_text, parse_mode=enums.ParseMode.HTML)
                 except Exception as e:
                     print(f"[NEXT_CMD] Failed to log skip: {e}")
             
@@ -554,7 +554,7 @@ async def end_chat(client: Client, message: Message):
 
             async def log_end():
                 try:
-                    await client.send_message(config.LOG_CHANNEL, log_text, parse_mode=enums.ParseMode.HTML)
+                    await client.send_message(config.LOG_USERS, log_text, parse_mode=enums.ParseMode.HTML)
                 except Exception as e:
                     print(f"[END_CHAT] Failed to log end: {e}")
 
