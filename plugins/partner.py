@@ -174,7 +174,17 @@ async def profile_cmd(client, message):
 @Client.on_callback_query(filters.regex("^gender_"))
 async def gender_cb(client, query):
     user_id = query.from_user.id
-    gender = query.data.split("_")[1]
+    gender = query.data.split("_", 1)[1]
+
+    # Ignore stale buttons from an expired or restarted profile setup.
+    if user_id not in profile_states or user_id not in profile_data:
+        await query.answer("Profile setup expired. Please use /profile again.", show_alert=True)
+        return
+
+    if profile_states[user_id] != "gender" or gender not in {"male", "female", "shemale"}:
+        await query.answer("This profile selection is no longer valid. Use /profile again.", show_alert=True)
+        return
+
     profile_data[user_id]["gender"] = gender
     profile_states[user_id] = "age"
     await query.answer(f"✅ Gender '{gender}' selected")
