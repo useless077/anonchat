@@ -210,18 +210,18 @@ async def admin_commands_cb(client, query):
         return
 
     commands_text = (
-        "🔐 **BOT ADMIN COMMANDS**\\n\\n"
-        "• /broadcast Your message — Send a broadcast\\n"
-        "• /status — View bot statistics\\n"
-        "• /index https://t.me/channel/123 — Index channel media\\n"
-        "• /stop — Stop the current indexing task\\n"
-        "• /fstatus — View forwarder progress\\n"
-        "• /insta_login — Generate Instagram login link\\n"
-        "• /import_session <sessionid> — Import Instagram session\\n"
-        "• /insta_post — Publish replied photo/video\\n"
-        "• /insta_reel — Publish replied video as a Reel\\n"
-        "• /insta_photo — Publish replied image(s)\\n"
-        "• /repack new_pack_name \\"New Title\\" — Clone a sticker pack\\n\\n"
+        "🔐 **BOT ADMIN COMMANDS**\n\n"
+        "• /broadcast Your message — Send a broadcast\n"
+        "• /status — View bot statistics\n"
+        "• /index https://t.me/channel/123 — Index channel media\n"
+        "• /stop — Stop the current indexing task\n"
+        "• /fstatus — View forwarder progress\n"
+        "• /insta_login — Generate Instagram login link\n"
+        "• /import_session <sessionid> — Import Instagram session\n"
+        "• /insta_post — Publish replied photo/video\n"
+        "• /insta_reel — Publish replied video as a Reel\n"
+        "• /insta_photo — Publish replied image(s)\n"
+        "• /repack new_pack_name \"New Title\" — Clone a sticker pack\n\n"
         "🔒 This section is visible to configured bot admins only."
     )
     buttons = InlineKeyboardMarkup([
