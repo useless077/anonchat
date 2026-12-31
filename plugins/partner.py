@@ -1,6 +1,7 @@
 # plugins/partner.py
 import asyncio
 import random
+import re
 from datetime import datetime
 from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
@@ -33,6 +34,36 @@ search_flood = {}
 
 REACTION_EMOJIS = ["👍", "👌", "❤️", "🥰", "😊", "✅", "👏", "😍"]
 CONNECTION_STICKER_ID = "CAACAgUAAyEFAASH239qAAPmaNu1X46I2IKBOBtfNH3ot9jO0MsAAmIaAAKEFOBWbLL49T60Z7QeBA"
+
+# ----------------- Personal Information Policy -----------------
+# Patterns that indicate a user is trying to share personal details
+# with their anonymous partner: mobile numbers, Telegram user IDs,
+# links and @mentions. Such messages are blocked with a warning.
+PERSONAL_INFO_PATTERNS = [
+    # Indian mobile numbers (with or without +91/0 prefix, with separators)
+    re.compile(r'(?<![+\d])(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)'),
+    # Generic international numbers: +<countrycode> followed by 9-13 digits/separators
+    re.compile(r'(?<![+\d])\+\d{1,3}[\d\s-]{8,14}\d(?![\d])'),
+    # Links (http/https/www and telegram links)
+    re.compile(r'(?i)\b(?:https?://|www\.)\S+|\bt\.me/\S+|\btelegram\.me/\S+'),
+    # @mentions (Telegram usernames)
+    re.compile(r'@[A-Za-z0-9_]{4,}'),
+    # Bare 9-10 digit numbers (Telegram user IDs / phone numbers)
+    re.compile(r'(?<!\d)\d{9,10}(?!\d)'),
+    # "user id" / "my id" / "telegram id" phrases
+    re.compile(r'(?i)\b(?:user\s*id|my\s*id|telegram\s*id|uid)\b'),
+]
+
+PERSONAL_INFO_WARNING = (
+    "⚠️ **Dear friend, this is not allowed as per my policy, "
+    "so don't share personal information.**"
+)
+
+def is_personal_info(text: str) -> bool:
+    """Check if a message text/caption contains personal information."""
+    if not text:
+        return False
+    return any(p.search(text) for p in PERSONAL_INFO_PATTERNS)
 
 # ----------------- Profile -----------------
 @Client.on_message(filters.private & filters.command("profile"))
@@ -201,8 +232,11 @@ async def search_command(client: Client, message: Message):
                 user_objects = await client.get_users([user1_id, user2_id])
                 user1_obj, user2_obj = user_objects[0], user_objects[1]
 
-                await client.send_sticker(user1_id, CONNECTION_STICKER_ID)
-                await client.send_sticker(user2_id, CONNECTION_STICKER_ID)
+                # Connection sticker is bot-sent media: silently auto-delete after 1 hour.
+                sticker1 = await client.send_sticker(user1_id, CONNECTION_STICKER_ID)
+                sticker2 = await client.send_sticker(user2_id, CONNECTION_STICKER_ID)
+                client.loop.create_task(schedule_deletion(client, user1_id, [sticker1.id], delay=AUTO_DELETE_DELAY))
+                client.loop.create_task(schedule_deletion(client, user2_id, [sticker2.id], delay=AUTO_DELETE_DELAY))
                 await asyncio.sleep(0.5)
 
                 emojis = random.sample(REACTION_EMOJIS, 3)
@@ -599,24 +633,36 @@ async def relay_all(client: Client, message: Message):
             if partner_user and partner_user.get("partner_id") == user_id:
                 sessions[user_id] = partner_id
                 sessions[partner_id] = user_id
+                # Session restored from DB: start the idle timer immediately
+                # so the 30-minute auto-disconnect applies to it too.
+                update_activity(user_id)
             else:
                 await db.reset_partner(user_id)
                 partner_id = None
-    
+
     if not partner_id:
         await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴ�ᴛ ᴄᴏɴɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴɴᴇʀ. ᴜꜱᴇ /search.**")
         return
 
+    # --- Personal information policy filter ---
+    # Block the relay if the message (text or media caption) contains
+    # a mobile number, user ID, link or @mention, and warn the sender.
+    text_content = message.text or message.caption or ""
+    if is_personal_info(text_content):
+        print(f"[POLICY] Blocked personal info from {user_id} to {partner_id}")
+        await message.reply_text(PERSONAL_INFO_WARNING)
+        return
+
     try:
         relayed_message = await message.copy(chat_id=partner_id)
-        
-        # Schedule auto-delete for non-text messages
+
+        # Silent 1-hour auto-delete for all media sent in private chats.
+        # Runs as a background task (never blocks this handler) and sends
+        # no notification to either user.
         if not message.text:
-            print(f"[AUTODELETE] Scheduling deletion of private media message {message.id}")
-            await schedule_deletion(client, message.chat.id, [message.id], delay=AUTO_DELETE_DELAY)
-            print(f"[AUTODELETE] Scheduling deletion of relayed message {relayed_message.id}")
-            await schedule_deletion(client, partner_id, [relayed_message.id], delay=AUTO_DELETE_DELAY)
-        
+            client.loop.create_task(schedule_deletion(client, message.chat.id, [message.id], delay=AUTO_DELETE_DELAY))
+            client.loop.create_task(schedule_deletion(client, partner_id, [relayed_message.id], delay=AUTO_DELETE_DELAY))
+
         async def add_reaction():
             try:
                 random_emoji = random.choice(REACTION_EMOJIS)         
@@ -630,7 +676,10 @@ async def relay_all(client: Client, message: Message):
     except FloodWait as e:
         print(f"[relay_all] FloodWait: {e.value}s. Waiting...")
         await asyncio.sleep(e.value)
-        await message.copy(chat_id=partner_id)
+        relayed_message = await message.copy(chat_id=partner_id)
+        if not message.text:
+            client.loop.create_task(schedule_deletion(client, message.chat.id, [message.id], delay=AUTO_DELETE_DELAY))
+            client.loop.create_task(schedule_deletion(client, partner_id, [relayed_message.id], delay=AUTO_DELETE_DELAY))
 
     except UserIsBlocked:
         print(f"[relay_all] User {partner_id} has blocked the bot. Ending chat.")

@@ -95,12 +95,12 @@ async def insta_login_page(request):
             <div class="card">
                 <div class="logo">✓</div>
                 <h1>Already Logged In</h1>
-                <p>You are connected as <strong>@{username}</strong>.</p>
+                <p>You are connected as <strong>@__USERNAME__</strong>.</p>
                 <p>You can close this tab.</p>
             </div>
         </body>
         </html>
-        """.format(username=username)
+        """.replace("__USERNAME__", username)
         return web.Response(text=html, content_type="text/html")
 
     html = """

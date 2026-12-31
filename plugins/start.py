@@ -289,6 +289,7 @@ async def admin_broadcast_cb(client, query):
 @Client.on_callback_query(filters.regex("^admin_ai$"))
 async def admin_ai_cb(client, query):
     """Step 1: Ask for Group ID."""
+    user_id = query.from_user.id
     text = (
         "🤖 **Manage AI**\n\n"
         "Send the **Group ID** where you want to Toggle AI.\n\n"

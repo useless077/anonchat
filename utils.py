@@ -3,8 +3,10 @@ import asyncio
 import hashlib  # Required for duplicate check logic
 from pyrogram import Client, filters, enums
 from pyrogram.types import Message
+from pyrogram.errors import FloodWait
 from datetime import datetime, timedelta
 import config
+from database.users import db
 
 # ----------------- Active Users / Sessions -----------------
 active_users = set()  # user_id
@@ -246,10 +248,10 @@ async def schedule_autodelete(message: Message, delay: int = AUTO_DELETE_DELAY):
 
 async def safe_reply(message: Message, text: str, **kwargs):
     """
-    Reply and schedule auto-delete if needed.
+    Reply and schedule auto-delete if needed (non-blocking).
     """
     sent = await message.reply_text(text, **kwargs)
-    await schedule_autodelete(sent)
+    asyncio.create_task(schedule_autodelete(sent))
     return sent
 
 # ----------------- Utility Functions -----------------
