@@ -86,7 +86,7 @@ async def load_ai_state():
         all_enabled = await db.get_all_ai_enabled_chats()
         if all_enabled:
             ai_enabled_groups = set(all_enabled)
-        print(f"[AI] Loaded {len(ai_enabled_groups)} AI-enabled groups from DB: {ai_enabled_groups}")
+        print(f"[AI] Loaded {len(ai_enabled_groups)} AI-enabled groups from DB")
     except Exception as e:
         print(f"[AI] Error loading AI state from DB: {e}")
 
@@ -136,7 +136,7 @@ async def welcome_new_member(client: Client, message: Message):
             is_ai_enabled = await db.get_ai_status(chat_id)
             if is_ai_enabled:
                 ai_enabled_groups.add(chat_id)
-                print(f"[AI] Updated in-memory set for chat {chat_id}")
+                # Cached state; keep routine refreshes out of deployment logs.
         except Exception as e:
             print(f"[AI] Error checking AI status for chat {chat_id}: {e}")
             return
@@ -194,10 +194,10 @@ async def cache_media(client: Client, message: Message):
         return
     if message.sticker:
         sticker_cache.append(message.sticker.file_id)
-        print(f"[AI] Cached sticker: {message.sticker.file_id}")
+        # Routine media-cache updates are intentionally not logged.
     elif message.animation:
         gif_cache.append(message.animation.file_id)
-        print(f"[AI] Cached GIF: {message.animation.file_id}")
+        # Routine media-cache updates are intentionally not logged.
 
 # ==========================================================
 #  AI REPLY GENERATOR HELPER
@@ -321,13 +321,13 @@ async def ai_responder(client: Client, message: Message):
             is_ai_enabled = await db.get_ai_status(chat_id)
             if is_ai_enabled:
                 ai_enabled_groups.add(chat_id)
-                print(f"[AI] Updated in-memory set for chat {chat_id}")
+                # Cached state; keep routine refreshes out of deployment logs.
         except Exception as e:
             print(f"[AI] Error checking AI status for chat {chat_id}: {e}")
             return
     
     if not is_ai_enabled:
-        print(f"[AI] AI not enabled in chat {chat_id}")
+
         return
         
     if message.from_user and message.from_user.is_bot:
