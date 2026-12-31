@@ -5,6 +5,7 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from config import (
     FORWARDER_DEST_IDS,
     FORWARD_DELAY,
+    AUTO_DELETE_DELAY,
     ADMIN_IDS,
     LOG_USERS
 )
@@ -53,7 +54,7 @@ previous_forwarded = {}
 # ================================
 async def delete_previous_after_delay(client, chat_id, message_id):
     """Delete the previous forwarded post 5 minutes after its replacement is sent."""
-    await asyncio.sleep(5 * 60)
+    await asyncio.sleep(AUTO_DELETE_DELAY)
     try:
         await client.delete_messages(chat_id, message_id)
         print(f"[AUTO DELETE] Deleted previous post {message_id} in {chat_id}")
