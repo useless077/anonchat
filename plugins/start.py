@@ -185,7 +185,7 @@ async def menu_help_cb(client, query):
         "🛡️ **GROUP ADMIN COMMANDS**\n"
         "• /ai on | /ai off — Enable or disable AI (bot owner only)\n"
         "• /spam on | /spam off — Toggle Spam Guard\n"
-        "• /autodelete on | /autodelete off — Toggle 1-hour media cleanup\\n"\n        "• /gpic — Reply to a photo to set the group photo\\n"\n        "• /ban — Reply to a user to ban them\\n"\n        "• /unban USER_ID — Unban a user from this group\\n\\n"
+        "• /autodelete on | /autodelete off — Toggle 1-hour media cleanup\n"\n        "• /gpic — Reply to a photo to set the group photo\n"\n        "• /ban — Reply to a user to ban them\n"\n        "• /unban USER_ID — Unban a user from this group\n\n"
         "ℹ️ Bot-owner commands are available only to configured bot admins.\n"
         "⚙️ Use the buttons below for Bot Status, Admin Commands and Admin Panel."
     )
@@ -221,7 +221,7 @@ async def admin_commands_cb(client, query):
         "• /insta_post — Publish replied photo/video\n"
         "• /insta_reel — Publish replied video as a Reel\n"
         "• /insta_photo — Publish replied image(s)\n"
-        "• /repack new_pack_name New Title — Clone a sticker pack\\n"\n        "• /gban USER_ID — Bot-admin global ban in tracked groups/channels\\n"\n        "• /ungban USER_ID — Remove global ban from tracked groups/channels\\n\\n"
+        "• /repack new_pack_name New Title — Clone a sticker pack\n"\n        "• /gban USER_ID — Bot-admin global ban in tracked groups/channels\n"\n        "• /ungban USER_ID — Remove global ban from tracked groups/channels\n\n"
         "🔒 This section is visible to configured bot admins only."
     )
     buttons = InlineKeyboardMarkup([
