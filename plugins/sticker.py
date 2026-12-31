@@ -1,125 +1,110 @@
 import asyncio
 import os
+import re
 import shutil
+import tempfile
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.errors import FloodWait
 from config import ADMIN_IDS
 
+async def retry_floodwait(action):
+    while True:
+        try:
+            return await action()
+        except FloodWait as e:
+            wait_time = int(getattr(e, "value", 1)) + 2
+            print(f"[REPACK] FloodWait: waiting {wait_time}s")
+            await asyncio.sleep(wait_time)
+
+def make_pack_short_name(requested_name: str, bot_username: str) -> str:
+    base = re.sub(r"[^a-zA-Z0-9_]+", "_", requested_name).strip("_")
+    base = re.sub(r"_+", "_", base)
+    if not base or not base[0].isalpha():
+        base = "pack_" + base
+    suffix = f"_by_{bot_username.lower()}"
+    base = base[:max(1, 64 - len(suffix))].rstrip("_")
+    return f"{base}{suffix}"[:64]
+
 @Client.on_message(filters.command("repack") & filters.reply & filters.user(ADMIN_IDS))
 async def recreate_sticker_pack_reply(client: Client, message: Message):
-
-    # Get the replied sticker
     replied = message.reply_to_message
-
     if not replied or not replied.sticker:
-        return await message.reply("❌ Please reply to a sticker.")
-
-    # 1. Get the OLD Pack Name
+        return await message.reply("Reply to a sticker that belongs to a sticker pack.")
     old_pack = replied.sticker.set_name
-
     if not old_pack:
-        return await message.reply("❌ This sticker is not part of a pack.")
-
-    # 2. Get New Details from Command
+        return await message.reply("This sticker is not part of a sticker pack.")
     if len(message.command) < 2:
         return await message.reply(
-            "Usage:\n/repack new_pack_name \"New Title\""
+            "Usage: /repack new_pack_name New Pack Title\n"
+            "Reply to any sticker from the pack you want to clone."
         )
 
-    new_name = message.command[1]
-    new_title = " ".join(message.command[2:]).strip('"') if len(message.command) > 2 else new_name
+    requested_name = message.command[1]
+    new_title = " ".join(message.command[2:]).strip().strip('"') or requested_name
+    if not 1 <= len(new_title) <= 64:
+        return await message.reply("Pack title must be between 1 and 64 characters.")
 
-    status = await message.reply("⏳ Fetching sticker pack info...")
-    
-    # Use /tmp for compatibility
-    temp_dir = f"/tmp/repack_{old_pack}"
-
+    status = await message.reply("Fetching the original sticker pack...")
+    temp_dir = tempfile.mkdtemp(prefix="repack_")
     try:
-        # 3. Iterate history to get ALL stickers (Version Agnostic Fix)
-        # We limit to 120 to ensure speed and reliability.
-        # This works on Pyrogram v1, v2, and Pyrofork.
-        sticker_files = []
-        
-        async for msg in client.get_chat_history(old_pack, limit=120):
-            if msg.sticker:
-                # Download sticker to temp dir
-                ext = ".tgs" if msg.sticker.is_animated else ".webp"
-                file_path = os.path.join(temp_dir, f"{msg.sticker.file_unique_id}{ext}")
-                
-                await client.download_media(msg.file_id, file_name=file_path)
-                
-                # Get emoji, fallback to sparkle if missing
-                emoji = msg.sticker.emoji or "✨"
-                sticker_files.append((file_path, emoji))
+        # Sticker sets are fetched with get_sticker_set, not chat history.
+        sticker_set = await client.get_sticker_set(old_pack)
+        stickers = list(sticker_set.stickers or [])
+        if not stickers:
+            return await status.edit("The original sticker pack is empty.")
 
-        if not sticker_files:
-            return await status.edit("❌ No stickers found in the first 120 messages.")
-
-        # 4. Create New Pack (First Sticker)
         me = await client.get_me()
-        first_file, first_emoji = sticker_files[0]
+        if not me.username:
+            return await status.edit("Bot username is unavailable.")
+        new_name = make_pack_short_name(requested_name, me.username)
 
-        status = await status.edit("🆕 Creating new pack...")
+        downloaded = []
+        await status.edit(f"Downloading {len(stickers)} stickers...")
+        for index, sticker in enumerate(stickers, start=1):
+            if getattr(sticker, "is_video", False):
+                extension = ".webm"
+            elif getattr(sticker, "is_animated", False):
+                extension = ".tgs"
+            else:
+                extension = ".webp"
+            file_path = os.path.join(temp_dir, f"{index:03d}_{sticker.file_unique_id}{extension}")
+            actual_path = await client.download_media(sticker.file_id, file_name=file_path)
+            if not actual_path or not os.path.exists(actual_path):
+                raise RuntimeError(f"Could not download sticker #{index}")
+            downloaded.append((actual_path, sticker.emoji or "✨"))
 
-        # Standard syntax compatible with both v1 and v2
-        await client.create_sticker_set(
-            user_id=me.id, 
-            title=new_title, 
-            name=new_name, 
-            stickers=[first_file],
+        first_file, first_emoji = downloaded[0]
+        await status.edit("Creating the new sticker pack...")
+        await retry_floodwait(lambda: client.create_sticker_set(
+            title=new_title,
+            short_name=new_name,
+            sticker=first_file,
+            user_id=me.id,
             emoji=first_emoji
-        )
+        ))
 
-        await asyncio.sleep(5)  # Safe gap
-
-        # 5. Upload Remaining Stickers
         count = 1
-        status = await status.edit("📤 Uploading remaining stickers...")
-
-        for file_path, emoji in sticker_files[1:]:
-            try:
-                await client.add_sticker_to_set(
-                    user_id=me.id,
-                    name=new_name,
-                    sticker=file_path,
-                    emoji=emoji
-                )
-                count += 1
-                
-                # Update progress every 5 stickers
-                if count % 5 == 0:
-                    await status.edit(f"📤 Uploading... `{count}`")
-
-                await asyncio.sleep(2)  # Short delay to prevent FloodWait
-
-            except FloodWait as e:
-                # Handle rate limiting gracefully
-                wait_time = e.value + 2
-                await status.edit(f"⚠️ FloodWait: Sleeping {wait_time}s...")
-                await asyncio.sleep(wait_time)
-
-                # Retry after FloodWait
-                await client.add_sticker_to_set(
-                    user_id=me.id,
-                    name=new_name,
-                    sticker=file_path,
-                    emoji=emoji
-                )
-                count += 1
-
-        # 6. Cleanup and Finish
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        for file_path, emoji in downloaded[1:]:
+            await retry_floodwait(lambda: client.add_sticker_to_set(
+                set_short_name=new_name,
+                sticker=file_path,
+                user_id=me.id,
+                emoji=emoji
+            ))
+            count += 1
+            if count % 5 == 0 or count == len(downloaded):
+                await status.edit(f"Adding stickers... {count}/{len(downloaded)}")
+            await asyncio.sleep(1)
 
         await status.edit(
-            f"✅ **Pack Cloned Successfully!**\n\n"
-            f"New Name: `{new_name}`\n"
-            f"Title: {new_title}\n"
-            f"Total Stickers: `{count}`"
+            "Sticker pack cloned successfully!\n\n"
+            f"Pack: https://t.me/addstickers/{new_name}\n"
+            f"Short name: {new_name}\n"
+            f"Stickers: {count}"
         )
-
     except Exception as e:
-        # Cleanup on error
+        print(f"[REPACK ERROR] {type(e).__name__}: {e}")
+        await status.edit(f"Sticker pack cloning failed: {e}")
+    finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
-        print(f"[REPACK ERROR] {e}")
-        await status.edit(f"❌ **Error:** `{e}`")
