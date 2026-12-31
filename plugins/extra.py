@@ -2,12 +2,13 @@ import asyncio
 from datetime import datetime
 from pyrogram import Client, filters, enums
 from pyrogram.types import Message
-from config import ADMIN_IDS, LOG_CHANNEL
+from config import ADMIN_IDS
 from database.users import db
 from utils import (
     get_online_users_count,
     schedule_deletion,
     autodelete_enabled_chats,
+    is_group_admin,
     AUTO_DELETE_DELAY
 )
 
@@ -110,15 +111,9 @@ async def status_cmd(client: Client, message: Message):
 @Client.on_message(filters.command("autodelete") & filters.group)
 async def toggle_autodelete(client: Client, message: Message):
 
-    try:
-        member = await client.get_chat_member(message.chat.id, message.from_user.id)
-        if member.status not in (
-            enums.ChatMemberStatus.ADMINISTRATOR,
-            enums.ChatMemberStatus.OWNER
-        ):
-            return await message.reply("❌ Only group admins can use this command.")
-    except Exception:
-        return await message.reply("❌ Error checking your permissions.")
+    # Admin check — supports anonymous admins and global bot admins
+    if not await is_group_admin(client, message):
+        return await message.reply("❌ Only group admins can use this command.")
 
     try:
         bot_member = await client.get_chat_member(message.chat.id, client.me.id)
@@ -148,13 +143,17 @@ async def toggle_autodelete(client: Client, message: Message):
 
 
 # ==========================================================
-# 🗑 GLOBAL AUTO DELETE HANDLER
+# 🗑 GLOBAL AUTO DELETE HANDLER (ALL media types, 1 hour)
 # ==========================================================
+# NOTE: Anti-spam / link deletion now lives in plugins/spamguard.py
+# and runs at group=-1 (before this handler), so spam media is deleted
+# immediately instead of being scheduled.
 
 @Client.on_message(
     filters.group & (
         filters.photo |
         filters.video |
+        filters.video_note |
         filters.audio |
         filters.document |
         filters.sticker |
@@ -172,128 +171,3 @@ async def auto_delete_group_media(client: Client, message: Message):
     asyncio.create_task(
         schedule_deletion(client, chat_id, [message.id], delay=AUTO_DELETE_DELAY)
     )
-
-
-# ==========================================================
-# 🚫 AGGRESSIVE ANTI-SPAM SYSTEM
-# ==========================================================
-
-SPAM_PATTERN = r'(https?://\S+|t\.me/\S+|telegram\.me/\S+|@\w+bot)'
-
-
-@Client.on_message(
-    filters.group &
-    filters.text &
-    filters.regex(SPAM_PATTERN) &
-    ~filters.user(ADMIN_IDS),
-    group=3
-)
-async def anti_spam_delete(client: Client, message: Message):
-
-    try:
-        member = await client.get_chat_member(message.chat.id, message.from_user.id)
-        if member.status in (
-            enums.ChatMemberStatus.ADMINISTRATOR,
-            enums.ChatMemberStatus.OWNER
-        ):
-            return
-
-        try:
-            await message.delete()
-            delete_status = "✅ Deleted"
-        except Exception as e:
-            delete_status = f"❌ Failed ({e})"
-
-        await _log_spam(client, message, "Link or Bot Username", delete_status)
-
-    except Exception as e:
-        print(f"[ANTI_SPAM ERROR] {e}")
-
-
-@Client.on_message(
-    filters.group &
-    filters.text &
-    ~filters.user(ADMIN_IDS),
-    group=3
-)
-async def anti_spam_heavy(client: Client, message: Message):
-
-    try:
-        member = await client.get_chat_member(message.chat.id, message.from_user.id)
-        if member.status in (
-            enums.ChatMemberStatus.ADMINISTRATOR,
-            enums.ChatMemberStatus.OWNER
-        ):
-            return
-
-        text = message.text or ""
-        reason = None
-
-        if len(text) > 300:
-            reason = "Too Long Message"
-        elif message.forward_from_chat:
-            reason = "Forwarded from Channel"
-
-        if reason:
-            try:
-                await message.delete()
-                delete_status = "✅ Deleted"
-            except Exception as e:
-                delete_status = f"❌ Failed ({e})"
-
-            await _log_spam(client, message, reason, delete_status)
-
-    except Exception as e:
-        print(f"[ANTI_SPAM HEAVY ERROR] {e}")
-
-
-# ==========================================================
-# 📝 SPAM LOGGER
-# ==========================================================
-
-async def _log_spam(client: Client, message: Message, reason: str, action_status: str):
-
-    try:
-        user_id = message.from_user.id
-        chat = message.chat
-
-        text_snippet = (message.text or message.caption or "")[:50]
-
-        # ================= GROUP LINK (SMART FIX) =================
-        group_link = "N/A"
-
-        try:
-            if chat.username:
-                # public group
-                group_link = f"https://t.me/{chat.username}"
-
-            else:
-                # private group → try invite link
-                try:
-                    invite = await client.export_chat_invite_link(chat.id)
-                    group_link = invite if invite else f"Private Group ID: {chat.id}"
-                except:
-                    group_link = f"Private Group ID: {chat.id}"
-
-        except:
-            group_link = f"Group ID: {chat.id}"
-
-        log_text = (
-            f"🚫 **Spam Detected**\n\n"
-            f"👤 <a href='tg://user?id={user_id}'>{message.from_user.first_name}</a>\n"
-            f"🆔 `{user_id}`\n"
-            f"💬 `{chat.title}`\n"
-            f"🔗 Group: {group_link}\n"
-            f"⚠️ {reason}\n"
-            f"⚙️ {action_status}\n"
-            f"📝 `{text_snippet}...`"
-        )
-
-        await client.send_message(
-            LOG_CHANNEL,
-            log_text,
-            parse_mode=enums.ParseMode.HTML
-        )
-
-    except Exception as e:
-        print(f"[LOG ERROR] {e}")

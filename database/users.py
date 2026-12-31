@@ -17,6 +17,7 @@ class Database:
         self.groups = self.db["groups"]
         self.ai_settings = self.db["ai_settings"]
         self.autodelete_settings = self.db["autodelete_settings"]
+        self.spamguard_settings = self.db["spamguard_settings"]
         self.insta_sessions = self.db["insta_sessions"]
         self.forwarder_checkpoint = self.db["forwarder_checkpoint"]
         self.cache_col = self.db["bot_cache"]
@@ -172,6 +173,22 @@ class Database:
     # ✅ ADDED (missing earlier)
     async def get_all_autodelete_enabled_chats(self):
         cursor = self.autodelete_settings.find({"autodelete_enabled": True})
+        return [doc["_id"] async for doc in cursor]
+
+    # ================= SPAMGUARD =================
+    async def get_spamguard_status(self, chat_id: int):
+        data = await self.spamguard_settings.find_one({"_id": chat_id})
+        return bool(data and data.get("spamguard_enabled", False))
+
+    async def set_spamguard_status(self, chat_id: int, status: bool):
+        await self.spamguard_settings.update_one(
+            {"_id": chat_id},
+            {"$set": {"spamguard_enabled": status}},
+            upsert=True
+        )
+
+    async def get_all_spamguard_enabled_chats(self):
+        cursor = self.spamguard_settings.find({"spamguard_enabled": True})
         return [doc["_id"] async for doc in cursor]
 
     # ================= FORWARDER =================

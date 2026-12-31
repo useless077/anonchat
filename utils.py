@@ -2,9 +2,12 @@ import random
 import asyncio
 import hashlib  # Required for duplicate check logic
 from pyrogram import Client, filters, enums
+from pyrogram.errors import FloodWait
 from pyrogram.types import Message
 from datetime import datetime, timedelta
 import config
+from config import ADMIN_IDS
+from database.users import db
 
 # ----------------- Active Users / Sessions -----------------
 active_users = set()  # user_id
@@ -255,6 +258,39 @@ async def safe_reply(message: Message, text: str, **kwargs):
 # ----------------- Utility Functions -----------------
 
 # --- NEW: Bot Permissions Helper ---
+async def is_group_admin(client: Client, message: Message) -> bool:
+    """
+    Checks if the sender of `message` is allowed to use admin commands.
+    Returns True for:
+      • Global bot admins (ADMIN_IDS)
+      • Anonymous group admins (message sent as the group itself)
+      • Regular group administrators / owners
+    Never raises — returns False on any error.
+    """
+    try:
+        user = message.from_user
+
+        # Global bot admins
+        if user and user.id in ADMIN_IDS:
+            return True
+
+        # Anonymous group admin (sent as the group; from_user = GroupAnonymousBot)
+        if message.sender_chat and message.sender_chat.id == message.chat.id:
+            return True
+
+        if not user:
+            return False
+
+        member = await client.get_chat_member(message.chat.id, user.id)
+        return member.status in (
+            enums.ChatMemberStatus.ADMINISTRATOR,
+            enums.ChatMemberStatus.OWNER
+        )
+    except Exception as e:
+        print(f"[ADMIN CHECK] Error: {e}")
+        return False
+
+
 async def check_bot_permissions(client: Client, chat_id: int) -> bool:
     """
     Checks if the bot has 'invite_users' and 'delete_messages' permissions 
