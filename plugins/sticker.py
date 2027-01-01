@@ -146,7 +146,11 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
                 "format": sticker_format,
                 "emoji_list": [emoji or "✨"]
             }
-            form.add_field("sticker", json.dumps(sticker_spec))
+            # createNewStickerSet expects a JSON array named "stickers";
+            # addStickerToSet expects one InputSticker object named "sticker".
+            field_name = "stickers" if create else "sticker"
+            field_value = [sticker_spec] if create else sticker_spec
+            form.add_field(field_name, json.dumps(field_value))
             with open(file_path, "rb") as upload:
                 form.add_field(
                     "sticker_file",
