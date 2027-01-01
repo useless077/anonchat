@@ -92,8 +92,8 @@ def _draw_badge(overlay, width, height, scale=1.0):
     # big camera photos get a clearly readable badge, small GIFs a subtle
     # one. Absolute cap keeps it from ever becoming huge.
     # Min 16px floor avoids tiny badges on 250px GIFs
-    font_px = max(13, int((width / 62) * scale))
-    font = _font(min(44, font_px))
+    font_px = max(12, int((width / 72) * scale))
+    font = _font(min(38, font_px))
 
     box = draw.textbbox(
         (0, 0),
