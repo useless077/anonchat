@@ -594,22 +594,38 @@ async def watermark_telegram_animations(client, message):
         await process_animation_video(client, message)
         return
 
+    # Telegram may expose GIF-style media as Animation, Video, or Document.
+    # Handle all common representations instead of relying on the filename
+    # starting with "animation".
+    if message.video:
+        print(f"[WATERMARK] Video media received from {message.chat.id}")
+        await process_animation_video(client, message)
+        return
+
     if not message.document:
         return
 
     mime_type = (message.document.mime_type or "").lower()
     file_name = (message.document.file_name or "").lower()
     attributes = getattr(message.document, "attributes", []) or []
-    is_animated_document = any(
-        attribute.__class__.__name__ == "DocumentAttributeAnimated"
-        for attribute in attributes
-    )
+    attribute_names = {attribute.__class__.__name__ for attribute in attributes}
+    is_animated_document = "DocumentAttributeAnimated" in attribute_names
 
     if mime_type == "image/gif" or file_name.endswith(".gif"):
         print(f"[WATERMARK] GIF document received from {message.chat.id}")
         await process_gif(client, message)
-    elif is_animated_document or (
-        mime_type == "video/mp4" and file_name.startswith("animation")
+    elif (
+        is_animated_document
+        or mime_type.startswith("video/")
+        or file_name.endswith((".mp4", ".m4v", ".mov", ".webm"))
     ):
-        print(f"[WATERMARK] MP4-style animation received from {message.chat.id}")
+        print(
+            f"[WATERMARK] Video/animation document received "
+            f"(mime={mime_type}, name={file_name})"
+        )
         await process_animation_video(client, message)
+    else:
+        print(
+            f"[WATERMARK] Skipped unsupported document "
+            f"(mime={mime_type}, name={file_name})"
+        )
