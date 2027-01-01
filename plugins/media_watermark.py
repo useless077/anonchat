@@ -22,7 +22,7 @@ WATERMARK_TEXT = "@XtamilChat"
 WATERMARK_OPACITY = 128  # 50%
 WATERMARK_MARGIN = 18
 # Badge sits a bit higher so it never covers the bottom edge of photos
-WATERMARK_BOTTOM_OFFSET = 96
+WATERMARK_BOTTOM_OFFSET = 150
 WATERMARK_FONT_SIZE = 28
 
 # Separate watermark sizes for portrait and landscape media.
@@ -124,7 +124,7 @@ def _draw_badge(overlay, width, height, scale=1.0):
         total_w = pad * 2 + icon + gap + text_w
         total_h = max(icon, text_h) + pad * 2
 
-    x = max(WATERMARK_MARGIN, width - WATERMARK_MARGIN - total_w)
+    x = max(WATERMARK_MARGIN, (width - total_w) // 2)
     y = max(WATERMARK_MARGIN, height - WATERMARK_BOTTOM_OFFSET - total_h)
 
     # Background
