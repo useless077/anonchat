@@ -44,6 +44,10 @@ SPAM_KEYWORDS = [
 # Keep track of recently logged messages to prevent duplicates (flood control)
 recent_logs_cache = set()
 
+# Message IDs of the "searching" sticker sent to each user; deleted when the
+# user gets paired OR when the search times out (shared with plugins.partner).
+search_stickers = {}
+
 # ----------------- User Management -----------------
 def add_user(user_id: int):
     active_users.add(user_id)
@@ -190,9 +194,10 @@ async def send_search_progress(client, user_id: int, message_obj: Message):
             dots_count = (dots_count % 3) + 1 
             
             text = (
-                f"🔍 **sᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ{'.' * dots_count}**\n"
+                f"🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ{'.' * dots_count}**\n"
+                f"ஜோடியை தேடுகிறோம்... 🔎\n"
                 f"⏱️ **ᴛɪᴍᴇ ʀᴇᴍᴀɪɴɪɴɢ:** {minutes:02d}:{seconds:02d}\n"
-                f"⚠️ Use /cancel to stop searching"
+                f"⚠️ Use /cancel — நிறுத்த /cancel"
             )
             
             try:
@@ -218,6 +223,15 @@ async def check_partner_wait(client, user_id: int, message_obj=None, wait_time: 
         if user_id in waiting_users:
             waiting_users.discard(user_id)
 
+            # Remove the "searching" sticker — the timeout text and the
+            # no-partner sticker replace it, so no leftovers pile up.
+            sid = search_stickers.pop(user_id, None)
+            if sid:
+                try:
+                    await client.delete_messages(user_id, [sid])
+                except Exception:
+                    pass
+
             # No partner found: bilingual message + sticker
             try:
                 stick = await client.send_sticker(user_id, NO_PARTNER_STICKER_ID)
@@ -228,7 +242,7 @@ async def check_partner_wait(client, user_id: int, message_obj=None, wait_time: 
             timeout_text = (
                 "⏰ **ᴛɪᴍᴇᴏᴜᴛ.**\n\n"
                 "❌ **ɴᴏ ᴘᴀʀᴛɴᴇʀ ꜰᴏᴜɴᴅ. ᴛʀʏ ᴀɢᴀɪɴ ʟᴀᴛᴇʀ.**\n\n"
-                "பார்ட்னர் கிடக்கவில்லை, மீண்டும் முயற்சிக்கவும்"
+                "ஜோடி கிடக்கவில்லை, மீண்டும் முயற்சிக்கவும்"
             )
 
             if message_obj:

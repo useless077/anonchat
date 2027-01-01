@@ -148,8 +148,18 @@ async def create_profile_cb(client, query):
 
 @Client.on_callback_query(filters.regex("^menu_search$"))
 async def menu_search_cb(client, query):
-    await query.message.delete()
-    await client.send_message(query.from_user.id, "🔍 **To find your partner use /search command**")
+    # query.message can be None (inaccessible/old message) — deleting it
+    # then crashed with 'NoneType' object has no attribute 'id'
+    if query.message is not None:
+        try:
+            await query.message.delete()
+        except Exception:
+            pass
+    await client.send_message(
+        query.from_user.id,
+        "🔍 **To find your partner use /search command**\n"
+        "ஜோடியை தேட /search"
+    )
 
 @Client.on_callback_query(filters.regex("^menu_profile$"))
 async def menu_profile_cb(client, query):
@@ -178,7 +188,9 @@ async def menu_profile_cb(client, query):
         await query.message.edit_caption(caption, reply_markup=buttons)
         await query.answer()
     except Exception as e:
-        print(f"[START] Error editing profile: {e}")
+        # MESSAGE_NOT_MODIFIED just means the content is unchanged — not an error
+        if "MESSAGE_NOT_MODIFIED" not in str(e):
+            print(f"[START] Error editing profile: {e}")
 
 @Client.on_callback_query(filters.regex("^menu_help$"))
 async def menu_help_cb(client, query):
@@ -380,7 +392,9 @@ async def back_to_start_cb(client, query):
         await query.message.edit_caption(text, reply_markup=buttons, parse_mode=enums.ParseMode.HTML)
         await query.answer()
     except Exception as e:
-        print(f"[BACK_BTN] Error: {e}")
+        # MESSAGE_NOT_MODIFIED just means the content is unchanged — not an error
+        if "MESSAGE_NOT_MODIFIED" not in str(e):
+            print(f"[BACK_BTN] Error: {e}")
 
 # ----------------- Group Added Handler -----------------
 

@@ -1,5 +1,6 @@
 
 import asyncio
+import re
 import tempfile
 import subprocess
 
@@ -529,14 +530,13 @@ def _probe_size(path):
             [ffmpeg_binary, "-hide_banner", "-i", str(path)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False
         )
-        for line in result.stderr.splitlines():
-            if "Video:" in line:
-                for token in line.replace(",", " ").split():
-                    token = token.strip("(),")
-                    if "x" in token:
-                        w, _, h = token.partition("x")
-                        if w.strip().isdigit() and h.strip().isdigit():
-                            return int(w), int(h)
+        # e.g. Stream #0:0: Video: h264 ..., 640x480 [SAR 1:1 DAR 4:3], ...
+        # regex avoids hex tags like 0x31637661 that fooled a naive split
+        m = re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", result.stderr)
+        if m:
+            w, h = int(m.group(1)), int(m.group(2))
+            if w > 0 and h > 0:
+                return w, h
     except Exception:
         pass
 
