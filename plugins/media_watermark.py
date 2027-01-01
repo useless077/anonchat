@@ -74,10 +74,15 @@ def _font(size):
 # ---------------- WATERMARK ----------------
 
 def _watermark(image):
-    base = image.convert("RGBA")
+    # Draw on a transparent overlay, then alpha-composite it onto the
+    # original frame. Drawing semi-transparent RGBA directly onto the
+    # source and later converting to RGB discards alpha and makes the
+    # watermark appear fully opaque.
+    base = image.convert("RGB")
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
 
     width, height = base.size
-    draw = ImageDraw.Draw(base, "RGBA")
+    draw = ImageDraw.Draw(overlay, "RGBA")
 
     font = _font(
         max(12, min(WATERMARK_FONT_SIZE, width // 18))
@@ -179,7 +184,7 @@ def _watermark(image):
         stroke_fill=(0, 0, 0, WATERMARK_OPACITY)
     )
 
-    return base
+    return Image.alpha_composite(base.convert("RGBA"), overlay).convert("RGB")
 
 
 # ---------------- PHOTO ----------------
