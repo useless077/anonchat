@@ -1,7 +1,7 @@
 import asyncio
 from datetime import datetime
 from pyrogram import Client, filters, enums
-from pyrogram.types import Message
+from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 from config import ADMIN_IDS
 from database.users import db
 from utils import (
@@ -83,25 +83,112 @@ async def broadcast_cmd(client: Client, message: Message):
 # 📊 STATUS COMMAND
 # ==========================================================
 
-@Client.on_message(filters.private & filters.command("status") & filters.user(ADMIN_IDS))
+@Client.on_message(filters.command("status") & filters.user(ADMIN_IDS))
 async def status_cmd(client: Client, message: Message):
-    print(f"[Status] Command received from {message.from_user.id}")
-
+    """Live-verified stats: unreachable pairs (user blocked/deleted the bot)
+    are detected via send_chat_action, cleaned from the DB, and excluded."""
     total_users = await db.get_total_users()
-    active_chats = await db.get_active_chats()
     total_groups = await db.get_total_groups()
     online_users = get_online_users_count(minutes=5)
+
+    live_pairs, stale_ids = await _count_live_pairs(client)
+
+    # Clean up pairs that are no longer reachable so future stats stay honest
+    for uid, pid in stale_ids:
+        try:
+            await db.reset_partners(uid, pid)
+            await db.update_status(uid, "idle")
+            await db.update_status(pid, "idle")
+        except Exception as e:
+            print(f"[STATUS] cleanup failed for {uid}/{pid}: {e}")
+    if stale_ids:
+        print(f"[STATUS] Cleaned {len(stale_ids)} unreachable pair(s)")
 
     status_text = (
         f"🤖 **Bot Statistics**\n\n"
         f"👥 **Total Users:** `{total_users}`\n"
-        f"💬 **Active Chats (pairs):** `{active_chats}`\n"
+        f"💬 **Active Chats (live):** `{live_pairs * 2}`\n"
         f"🟢 **Online (5 min):** `{online_users}`\n"
         f"🌐 **Total Groups Tracked:** `{total_groups}`\n\n"
         f"⏰ **Checked at:** `{datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC`"
     )
 
-    await message.reply(status_text, parse_mode=enums.ParseMode.MARKDOWN)
+    msg = await message.reply(
+        status_text,
+        parse_mode=enums.ParseMode.MARKDOWN,
+        reply_markup=_status_buttons()
+    )
+    # Status output is bot-sent: keep the 1-hour media policy
+    asyncio.create_task(schedule_deletion(client, msg.chat.id, [msg.id], delay=AUTO_DELETE_DELAY))
+
+
+async def _count_live_pairs(client):
+    """Count DB pairs where BOTH users are still reachable (send_chat_action
+    succeeds). Unreachable pairs (blocked/deleted users) are returned for
+    cleanup. Verifying by messaging avoids the dummy DB count."""
+    live_pairs = 0
+    stale_ids = []
+    try:
+        cursor = db.users.find({"partner_id": {"$ne": None}})
+        async for doc in cursor:
+            uid = doc["_id"]
+            pid = doc.get("partner_id")
+            if pid is None or uid >= pid:
+                continue  # count each pair once
+            reachable = True
+            for target in (uid, pid):
+                try:
+                    await client.send_chat_action(target, "typing")
+                except Exception:
+                    reachable = False
+                    break
+            if reachable:
+                live_pairs += 1
+            else:
+                stale_ids.append((uid, pid))
+    except Exception as e:
+        print(f"[STATUS] live count failed: {e}")
+    return live_pairs, stale_ids
+
+
+def _status_buttons():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔄 Refresh", callback_data="status_refresh")]
+    ])
+
+
+@Client.on_callback_query(filters.regex("^status_refresh$"))
+async def status_refresh_cb(client: Client, query):
+    """Refresh button: recount live stats and edit the same message."""
+    try:
+        await query.answer("Refreshing...")
+    except Exception:
+        pass
+
+    total_users = await db.get_total_users()
+    total_groups = await db.get_total_groups()
+    online_users = get_online_users_count(minutes=5)
+    live_pairs, _ = await _count_live_pairs(client)
+
+    status_text = (
+        f"🤖 **Bot Statistics**\n\n"
+        f"👥 **Total Users:** `{total_users}`\n"
+        f"💬 **Active Chats (live):** `{live_pairs * 2}`\n"
+        f"🟢 **Online (5 min):** `{online_users}`\n"
+        f"🌐 **Total Groups Tracked:** `{total_groups}`\n\n"
+        f"⏰ **Checked at:** `{datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC`"
+    )
+
+    if query.message is not None:
+        try:
+            await query.message.edit_text(
+                status_text,
+                parse_mode=enums.ParseMode.MARKDOWN,
+                reply_markup=_status_buttons()
+            )
+        except Exception as e:
+            if "MESSAGE_NOT_MODIFIED" not in str(e):
+                print(f"[STATUS] edit failed: {e}")
 
 
 # ==========================================================

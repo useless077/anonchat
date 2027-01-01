@@ -194,8 +194,8 @@ async def send_search_progress(client, user_id: int, message_obj: Message):
             dots_count = (dots_count % 3) + 1 
             
             text = (
-                f"🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ{'.' * dots_count}**\n"
-                f"ஜோடியை தேடுகிறோம்... 🔎\n"
+                f"🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ{'.' * dots_count}**\n\n"
+                f"ஜோடியை தேடுகிறோம்... 🔎\n\n"
                 f"⏱️ **ᴛɪᴍᴇ ʀᴇᴍᴀɪɴɪɴɢ:** {minutes:02d}:{seconds:02d}\n"
                 f"⚠️ Use /cancel — நிறுத்த /cancel"
             )

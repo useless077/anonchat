@@ -25,7 +25,7 @@ WATERMARK_BOTTOM_OFFSET = 80
 WATERMARK_FONT_SIZE = 28
 
 # GIFs are usually small, so the watermark box shrinks for them
-GIF_WATERMARK_SCALE = 0.62
+GIF_WATERMARK_SCALE = 0.45
 
 GIF_MAX_FRAMES = 500
 ALBUM_WAIT = 2.0
