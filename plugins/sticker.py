@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+from html import escape
 import shutil
 import tempfile
 from pyrogram import Client, filters
@@ -144,6 +145,28 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
             f"Short name: {new_name}\n"
             f"Stickers: {count}"
         )
+
+        # Announce the newly created pack in the configured channel.
+        pack_url = f"https://t.me/addstickers/{new_name}"
+        announcement = (
+            "Dear all 💐 🎊 😋\n\n"
+            "Use our new sticker pack!\n\n"
+            f"🔗 <a href=\"{pack_url}\">{escape(new_title)}</a>\n\n"
+            "Keep supporting us ❤️"
+        )
+        try:
+            await client.send_message(
+                chat_id=-1003796839011,
+                text=announcement,
+                parse_mode="html",
+                disable_web_page_preview=True
+            )
+            print(f"[REPACK] Announcement sent to channel for {new_name}")
+        except Exception as announce_error:
+            print(
+                "[REPACK] Pack created, but channel announcement failed: "
+                f"{type(announce_error).__name__}: {announce_error}"
+            )
     except Exception as e:
         print(f"[REPACK ERROR] {type(e).__name__}: {e}")
         await status.edit(f"Sticker pack cloning failed: {e}")
