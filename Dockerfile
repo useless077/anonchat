@@ -10,6 +10,7 @@ RUN apt-get update && \
     ffmpeg \
     fontconfig \
     fonts-dejavu-core \
+    && ffmpeg -version \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
