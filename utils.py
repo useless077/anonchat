@@ -22,6 +22,11 @@ PROFILE_TIMEOUT = 5 * 60   # 5 min
 AUTO_DELETE_DELAY = 3600   # 1 hour
 SEARCH_TIMEOUT = 120       # 2 minutes
 
+# ----------------- UI Stickers -----------------
+SEARCH_STICKER_ID = "CAACAgUAAxkBAAESb0prNzmbtUJRcbUkutXg4rnTes91bAACOSgAAp2euVXqTauC9FiHfT0E"
+NO_PARTNER_STICKER_ID = "CAACAgUAAxkBAAESb0xrNzogAszNBiHKXQwGKaTcqudKDwACSyMAAsB7uVUwS0-qKXW1bz0E"
+POLICY_STICKER_ID = "CAACAgUAAxkBAAESb05rNzpm3t7vGgxCxVl8sDdwxGMx7AACxzIAAqXwsVfuZlVs-buPOD0E"
+
 # ----------------- Spam Filter Configuration -----------------
 # Keywords found in your logs that are repetitive/spam
 SPAM_KEYWORDS = [
@@ -209,27 +214,31 @@ async def check_partner_wait(client, user_id: int, message_obj=None, wait_time: 
     try:
         print(f"[DEBUG] check_partner_wait STARTED for {user_id} ({wait_time}s)")
         await asyncio.sleep(wait_time)
-        print(f"[DEBUG] Finished waiting for {user_id}")
 
         if user_id in waiting_users:
-            print(f"[DEBUG] {user_id} still in waiting_users after timeout, sending message...")
             waiting_users.discard(user_id)
-            
-            # CHANGED: Edit message if provided, otherwise send new
+
+            # No partner found: bilingual message + sticker
+            try:
+                stick = await client.send_sticker(user_id, NO_PARTNER_STICKER_ID)
+                client.loop.create_task(schedule_deletion(client, user_id, [stick.id], delay=AUTO_DELETE_DELAY))
+            except Exception:
+                pass
+
+            timeout_text = (
+                "⏰ **ᴛɪᴍᴇᴏᴜᴛ.**\n\n"
+                "❌ **ɴᴏ ᴘᴀʀᴛɴᴇʀ ꜰᴏᴜɴᴅ. ᴛʀʏ ᴀɢᴀɪɴ ʟᴀᴛᴇʀ.**\n\n"
+                "பார்ட்னர் கிடக்கவில்லை, மீண்டும் முயற்சிக்கவும்"
+            )
+
             if message_obj:
                 try:
-                    await message_obj.edit_text(
-                        "⏰ **ᴛɪᴍᴇᴏᴜᴛ.**\n\n"
-                        "❌ **ɴᴏ ᴘᴀʀᴛɴᴇʀ ꜰᴏᴜɴᴅ. ᴛʀʏ ᴀɢᴀɪɴ ʟᴀᴛᴇʀ.**"
-                    )
+                    await message_obj.edit_text(timeout_text)
                 except Exception as e:
                     print(f"[DEBUG] Error editing timeout message: {e}")
             else:
                 # Fallback if message_obj wasn't passed (backward compatibility)
-                await client.send_message(
-                    user_id,
-                    "😔 **No partner found yet.**\nPlease try again later."
-                )
+                await client.send_message(user_id, timeout_text)
             print(f"[DEBUG] Timeout message sent to {user_id}")
         else:
             print(f"[DEBUG] {user_id} NOT in waiting_users after timeout (maybe matched/cancelled)")
@@ -237,7 +246,6 @@ async def check_partner_wait(client, user_id: int, message_obj=None, wait_time: 
         print(f"[DEBUG] check_partner_wait CANCELLED for {user_id}")
     except Exception as e:
         print(f"[DEBUG] ERROR in check_partner_wait for {user_id}: {e}")
-
 async def cancel_search(user_id: int):
     """Cancel search for a user (could be used by multiple modules)"""
     if user_id in waiting_users:

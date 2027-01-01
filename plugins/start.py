@@ -106,15 +106,20 @@ async def start_cmd(client, message):
     else:
         name = profile.get('name', 'User')
         text = (
-            f"ʜᴇʏ **{name}**! 🧚‍♀\n\n"
+            f"ʜᴇʏ **{name}**! 🧚‍♀️\n\n"
             f"{welcome_extra}"
-            "ɪ ᴀᴍ ᴀ ᴘᴏᴡᴇʀꜰᴜʟ ᴀɪ ᴀɴᴅ ᴀɴᴏɴʏᴍᴏᴜꜱ ᴄʜᴀᴛ ʙᴏᴛ. "
-            "ᴡʜᴀᴛ ᴡᴏᴜʟᴅ ʏᴏᴜ ʟɪᴋᴇ ᴛᴏ ᴅᴏ ᴛᴏᴅᴀʏ?"
+            "🔥 **ᴀɴᴏɴʏᴍᴏᴜꜱ ᴄʜᴀᴛ + ᴀɪ ʙᴏᴛ**\n\n"
+            "எதைச் செய்யலாம்?\n"
+            "• 🔍 புதிய பங்காளியைத் தேடு\n"
+            "• 👤 உங்கள் பிரொஃபைலைப் பார்\n"
+            "• 🤖 AI உடன் பேசு\n\n"
+            "ᴡʜᴀᴛ ᴡᴏᴜʟᴅ ʏᴏᴜ ʟɪᴋᴇ ᴛᴏ ᴅᴏ ᴛᴏᴅᴀʏ? 🤗"
         )
         buttons = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🔍 ꜱᴇᴀʀᴄʜ ᴘᴀʀᴛɴᴇʀ", callback_data="menu_search")],
-            [InlineKeyboardButton("👤 ᴍʏ ᴘʀᴏꜰɪʟᴇ", callback_data="menu_profile")],
-            [InlineKeyboardButton("Main Channel", url="https://t.me/venuma"), InlineKeyboardButton("XTamil Chat", url="https://t.me/xtamilchat")],
+            [InlineKeyboardButton("🔍 ꜱᴇᴀʀᴄʜ ᴘᴀʀᴛɴᴇʀ", callback_data="menu_search"),
+             InlineKeyboardButton("👤 ᴍʏ ᴘʀᴏꜰɪʟᴇ", callback_data="menu_profile")],
+            [InlineKeyboardButton("📢 ᴄʜᴀɴɴᴇʟ", url="https://t.me/venuma"),
+             InlineKeyboardButton("💬 XTamil Chat", url="https://t.me/xtamilchat")],
             [InlineKeyboardButton("➕ ᴀᴅᴅ ᴛᴏ ɢʀᴏᴜᴘ", url=f"https://t.me/{config.BOT_USERNAME}?startgroup=true")],
             [InlineKeyboardButton("📜 ʜᴇʟᴘ", callback_data="menu_help")]
         ])

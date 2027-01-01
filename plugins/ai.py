@@ -17,6 +17,9 @@ GROQ_MODEL_NAME = "llama-3.3-70b-versatile"
 
 # --- GLOBAL STATE ---
 ai_enabled_groups = set()
+# Chats we already KNOW have AI off — avoids a DB query + log line on
+# every single group message (this was flooding the logs / Koyeb load).
+ai_disabled_groups = set()
 sticker_cache = deque(maxlen=50)
 gif_cache = deque(maxlen=50)
 
@@ -111,11 +114,13 @@ async def ai_toggle(client: Client, message: Message):
     status = message.command[1].lower()
     if status == "on":
         ai_enabled_groups.add(chat_id)
+        ai_disabled_groups.discard(chat_id)
         await db.set_ai_status(chat_id, True)
         print(f"[AI] Enabled AI in chat {chat_id}")
         await message.reply("✅ **AI ON** — Bot is ready to talk! 😎")
     elif status == "off":
         ai_enabled_groups.discard(chat_id)
+        ai_disabled_groups.add(chat_id)
         await db.set_ai_status(chat_id, False)
         print(f"[AI] Disabled AI in chat {chat_id}")
         await message.reply("🛑 **AI OFF** — Bot is taking a break. 😴")
@@ -132,11 +137,14 @@ async def welcome_new_member(client: Client, message: Message):
 
     is_ai_enabled = chat_id in ai_enabled_groups
     if not is_ai_enabled:
+        if chat_id in ai_disabled_groups:
+            return
         try:
             is_ai_enabled = await db.get_ai_status(chat_id)
             if is_ai_enabled:
                 ai_enabled_groups.add(chat_id)
-                print(f"[AI] Updated in-memory set for chat {chat_id}")
+            else:
+                ai_disabled_groups.add(chat_id)
         except Exception as e:
             print(f"[AI] Error checking AI status for chat {chat_id}: {e}")
             return
@@ -317,21 +325,22 @@ async def ai_responder(client: Client, message: Message):
     
     is_ai_enabled = chat_id in ai_enabled_groups
     if not is_ai_enabled:
+        if chat_id in ai_disabled_groups:
+            return
         try:
             is_ai_enabled = await db.get_ai_status(chat_id)
             if is_ai_enabled:
                 ai_enabled_groups.add(chat_id)
-                print(f"[AI] Updated in-memory set for chat {chat_id}")
+            else:
+                ai_disabled_groups.add(chat_id)
         except Exception as e:
             print(f"[AI] Error checking AI status for chat {chat_id}: {e}")
             return
-    
+
     if not is_ai_enabled:
-        print(f"[AI] AI not enabled in chat {chat_id}")
         return
-        
+
     if message.from_user and message.from_user.is_bot:
-        print(f"[AI] Ignoring bot message")
         return
 
     is_reply_to_bot = bool(

@@ -23,7 +23,10 @@ from utils import (
     cancel_search,
     waiting_users,
     schedule_deletion,
-    AUTO_DELETE_DELAY
+    AUTO_DELETE_DELAY,
+    profile_timers,
+    SEARCH_STICKER_ID,
+    POLICY_STICKER_ID,
 )
 from database.users import db
 
@@ -32,6 +35,8 @@ profile_states = {}
 profile_data = {}
 profile_timeouts = {}
 connection_messages = {} # NEW: Stores Message IDs of connection text
+connection_stickers = {} # Message IDs of the connection sticker (deleted when the chat ends)
+search_stickers = {}     # Message IDs of the searching sticker (deleted when paired)
 waiting_lock = asyncio.Lock()
 search_flood = {} 
 
@@ -69,6 +74,30 @@ def is_personal_info(text: str) -> bool:
         return False
     return any(p.search(text) for p in PERSONAL_INFO_PATTERNS)
 
+async def _log_disconnect_action(client, user_id, partners, title):
+    """Log skip/end actions (and every partner involved) to LOG_USERS."""
+    try:
+        user_objects = await client.get_users([user_id] + sorted(partners))
+        user_obj = user_objects[0]
+        partner_objs = user_objects[1:]
+
+        def format_user_info(user):
+            username = f"@{user.username}" if user.username else "No Username"
+            return f"<a href='tg://user?id={user.id}'>{user.first_name}</a> ({username}) `[ID: {user.id}]`"
+
+        lines = "\n".join(f"👤 {format_user_info(p)}" for p in partner_objs)
+        log_text = f"{title}\n\n👤 **ᴜꜱᴇʀ:** {format_user_info(user_obj)}\n{lines}"
+
+        async def send_log():
+            try:
+                await client.send_message(config.LOG_USERS, log_text, parse_mode=enums.ParseMode.HTML)
+            except Exception as e:
+                print(f"[LOG] Failed to send disconnect log: {e}")
+
+        client.loop.create_task(send_log())
+    except Exception as e:
+        print(f"[LOG] Could not fetch user info for disconnect log: {e}")
+
 # ----------------- Multi-Partner Disconnect -----------------
 async def disconnect_partner(client, user_id, partner_id, partner_note=None):
     """Disconnect ONE partner edge cleanly: DB reset, partner notification,
@@ -87,12 +116,21 @@ async def disconnect_partner(client, user_id, partner_id, partner_note=None):
         except Exception as e:
             print(f"[DISCONNECT] Status update failed for {partner_id}: {e}")
 
-    if partner_id in connection_messages:
-        try:
-            await client.delete_messages(partner_id, [connection_messages[partner_id]])
-            connection_messages.pop(partner_id, None)
-        except Exception:
-            pass
+    # Banner + connection sticker only go away when the partner is left
+    # with no chats at all (they may still have other partners).
+    if not get_partners(partner_id):
+        if partner_id in connection_messages:
+            try:
+                await client.delete_messages(partner_id, [connection_messages[partner_id]])
+                connection_messages.pop(partner_id, None)
+            except Exception:
+                pass
+        if partner_id in connection_stickers:
+            try:
+                await client.delete_messages(partner_id, [connection_stickers[partner_id]])
+                connection_stickers.pop(partner_id, None)
+            except Exception:
+                pass
 
     if partner_note:
         try:
@@ -113,6 +151,12 @@ async def end_all_chats(client, user_id, partner_note=None):
             connection_messages.pop(user_id, None)
         except Exception:
             pass
+    if user_id in connection_stickers:
+        try:
+            await client.delete_messages(user_id, [connection_stickers[user_id]])
+            connection_stickers.pop(user_id, None)
+        except Exception:
+            pass
 
     for pid in partners:
         # A partner that still has other partners keeps those chats
@@ -126,12 +170,19 @@ async def end_all_chats(client, user_id, partner_note=None):
                 await db.update_status(pid, "idle")
             except Exception as e:
                 print(f"[END_ALL] Status update failed for {pid}: {e}")
-        if pid in connection_messages:
-            try:
-                await client.delete_messages(pid, [connection_messages[pid]])
-                connection_messages.pop(pid, None)
-            except Exception:
-                pass
+        if not get_partners(pid):
+            if pid in connection_messages:
+                try:
+                    await client.delete_messages(pid, [connection_messages[pid]])
+                    connection_messages.pop(pid, None)
+                except Exception:
+                    pass
+            if pid in connection_stickers:
+                try:
+                    await client.delete_messages(pid, [connection_stickers[pid]])
+                    connection_stickers.pop(pid, None)
+                except Exception:
+                    pass
         if partner_note:
             try:
                 await client.send_message(pid, partner_note)
@@ -227,6 +278,12 @@ async def profile_steps(client, message):
         
         await db.add_user(user_id, profile, user_type="user")
         
+        # Cancel the profile timer — otherwise it fires later and tells a
+        # user who is already chatting that their "profile expired".
+        timer_task = profile_timers.pop(user_id, None)
+        if timer_task:
+            timer_task.cancel()
+
         profile_states.pop(user_id, None)
         profile_data.pop(user_id, None)
         profile_timeouts.pop(user_id, None)
@@ -293,11 +350,19 @@ async def start_search(client: Client, user_id: int, message: Message = None):
             return
 
         waiting_users.add(user_id)
+        # Searching sticker (silently auto-deleted after 1 hour; removed
+        # immediately when the user gets paired)
+        try:
+            stick = await client.send_sticker(user_id, SEARCH_STICKER_ID)
+            search_stickers[user_id] = stick.id
+            client.loop.create_task(schedule_deletion(client, user_id, [stick.id], delay=AUTO_DELETE_DELAY))
+        except Exception:
+            pass
         # Store the message object to edit it later
         if current_partners:
-            search_msg = await _search_reply(client, user_id, message, "🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀɴ ᴇxᴛʀᴀ ᴘᴀʀᴛɴᴇʀ...**")
+            search_msg = await _search_reply(client, user_id, message, "🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀɴ ᴇxᴛʀᴀ ᴘᴀʀᴛɴᴇʀ...**\nஅடுத்த பயனரை தேடுகிறோம்...")
         else:
-            search_msg = await _search_reply(client, user_id, message, "🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ...**")
+            search_msg = await _search_reply(client, user_id, message, "🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ...**\nபங்காளியை தேடுகிறோம்...")
 
         # Start the timeout task
         asyncio.create_task(check_partner_wait(client, user_id, search_msg))
@@ -329,9 +394,21 @@ async def start_search(client: Client, user_id: int, message: Message = None):
                 user_objects = await client.get_users([user1_id, user2_id])
                 user1_obj, user2_obj = user_objects[0], user_objects[1]
 
-                # Connection sticker is bot-sent media: silently auto-delete after 1 hour.
+                # Remove the "searching" stickers now that both users are paired
+                for uid in (user1_id, user2_id):
+                    sid = search_stickers.pop(uid, None)
+                    if sid:
+                        try:
+                            await client.delete_messages(uid, [sid])
+                        except Exception:
+                            pass
+
+                # Connection sticker: removed the moment the chat ends
+                # (see disconnect_partner / end_all_chats) + 1-hour fallback.
                 sticker1 = await client.send_sticker(user1_id, CONNECTION_STICKER_ID)
                 sticker2 = await client.send_sticker(user2_id, CONNECTION_STICKER_ID)
+                connection_stickers[user1_id] = sticker1.id
+                connection_stickers[user2_id] = sticker2.id
                 client.loop.create_task(schedule_deletion(client, user1_id, [sticker1.id], delay=AUTO_DELETE_DELAY))
                 client.loop.create_task(schedule_deletion(client, user2_id, [sticker2.id], delay=AUTO_DELETE_DELAY))
                 await asyncio.sleep(0.5)
@@ -464,11 +541,12 @@ async def menu_next_cb(client, query):
 
     partners = get_partners(user_id)
     if partners:
+        await _log_disconnect_action(client, user_id, partners, "⏭️ **ᴘᴀʀᴛɴᴇʀ ꜱᴋɪᴘᴘᴇᴅ**")
         await end_all_chats(
             client, user_id,
             partner_note="❌ **Your partner has left the chat. Use /search to find a new partner**"
         )
-        await client.send_message(user_id, "🔄 **Searching for next partner...**")
+        await client.send_message(user_id, "🔄 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ɴᴇxᴛ ᴍᴀʀᴛɴᴇʀ...**\nஅடுத்த பயனரை தேடுகிறோம்...")
         await query.answer()
         await start_search(client, user_id)
     else:
@@ -484,6 +562,7 @@ async def menu_end_cb(client, query):
 
     partners = get_partners(user_id)
     if partners:
+        await _log_disconnect_action(client, user_id, partners, "🔌 **ᴄʜᴀᴛ ᴇɴᴅᴇᴅ**")
         await end_all_chats(
             client, user_id,
             partner_note="❌ **Your partner has disconnected. Use /search to find new partner.**"
@@ -501,36 +580,11 @@ async def next_cmd(client, message):
     user_id = message.from_user.id
     partners = get_partners(user_id)
     if partners:
-        # Log the skip for every partner being cut
-        try:
-            user_objects = await client.get_users([user_id] + sorted(partners))
-            user_obj = user_objects[0]
-            partner_objs = user_objects[1:]
-
-            def format_user_info(user):
-                username = f"@{user.username}" if user.username else "No Username"
-                return f"<a href='tg://user?id={user.id}'>{user.first_name}</a> ({username}) `[ID: {user.id}]`"
-
-            partner_list = "\n".join(f"👤 **ꜱᴋɪᴘᴘᴇᴅ:** {format_user_info(p)}" for p in partner_objs)
-            log_text = (
-                f"⏭️ **ᴘᴀʀᴛɴᴇʀ ꜱᴋɪᴘᴘᴇᴅ**\n\n"
-                f"👤 **ᴜꜱᴇʀ:** {format_user_info(user_obj)}\n"
-                f"{partner_list}"
-            )
-
-            async def log_skip():
-                try:
-                    await client.send_message(config.LOG_USERS, log_text, parse_mode=enums.ParseMode.HTML)
-                except Exception as e:
-                    print(f"[NEXT_CMD] Failed to log skip: {e}")
-
-            client.loop.create_task(log_skip())
-        except Exception as e:
-            print(f"[NEXT_CMD] Could not fetch user info for logging: {e}")
+        await _log_disconnect_action(client, user_id, partners, "⏭️ **ᴘᴀʀᴛɴᴇʀ ꜱᴋɪᴘᴘᴇᴅ**")
 
         # Disconnect from ALL partners (multi-partner safe)
-        await end_all_chats(client, user_id, partner_note="❌ **ʏᴏᴜʀ ᴘᴀʀᴛɴᴇʀ ʟᴇꜰᴛ.**")
-        await client.send_message(user_id, "🔄 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ɴᴇxᴛ ᴍᴀʀᴛɴᴇʀ...**")
+        await end_all_chats(client, user_id, partner_note="❌ **ʏᴏᴜʀ ᴘᴀʀᴛɴᴇʀ ʟᴇꜰᴛ.**\nஉங்கள் பங்காளி வெளியேறினார்.")
+        await client.send_message(user_id, "🔄 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ɴᴇxᴛ ᴍᴀʀᴛɴᴇʀ...**\nஅடுத்த பயனரை தேடுகிறோம்...")
 
     await start_search(client, user_id, message)
 
@@ -543,41 +597,16 @@ async def end_chat(client: Client, message: Message):
     partners = get_partners(user_id)
 
     if partners:
-        # Log the end for every partner
-        try:
-            user_objects = await client.get_users([user_id] + sorted(partners))
-            user_obj = user_objects[0]
-            partner_objs = user_objects[1:]
-
-            def format_user_info(user):
-                username = f"@{user.username}" if user.username else "No Username"
-                return f"<a href='tg://user?id={user.id}'>{user.first_name}</a> ({username}) `[ID: {user.id}]`"
-
-            partner_list = "\n".join(f"👤 **ᴇɴᴅᴇᴅ ᴡɪᴛʜ:** {format_user_info(p)}" for p in partner_objs)
-            log_text = (
-                f"🔌 **ᴄʜᴀᴛ ᴇɴᴅᴇᴅ**\n\n"
-                f"👤 **ᴜꜱᴇʀ:** {format_user_info(user_obj)}\n"
-                f"{partner_list}"
-            )
-
-            async def log_end():
-                try:
-                    await client.send_message(config.LOG_USERS, log_text, parse_mode=enums.ParseMode.HTML)
-                except Exception as e:
-                    print(f"[END_CHAT] Failed to log end: {e}")
-
-            client.loop.create_task(log_end())
-        except Exception as e:
-            print(f"[END_CHAT] Could not fetch user info for logging: {e}")
+        await _log_disconnect_action(client, user_id, partners, "🔌 **ᴄʜᴀᴛ ᴇɴᴅᴇᴅ**")
 
         # Disconnect from ALL partners (multi-partner safe)
-        await end_all_chats(client, user_id, partner_note="❌ **ʏᴏᴜʀ ᴍᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ.**")
-        await message.reply_text("❌ **ʏᴏᴜ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ ꜰʀᴏᴍ ᴀʟʟ ᴄʜᴀᴛꜱ. ᴜꜱᴇ /ꜱᴇᴀʀᴄʜ ꜰᴏʀ ᴀ ɴᴇᴡ ᴘᴀʀᴛɴᴇʀ.**")
+        await end_all_chats(client, user_id, partner_note="❌ **ʏᴏᴜʀ ᴍᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ.**\nஉங்கள் பங்காளி வெளியேறினார்.")
+        await message.reply_text("❌ **ʏᴏᴜ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ ꜰʀᴏᴍ ᴀʟʟ ᴄʜᴀᴛꜱ.**\nஎல்லா அரட்டைகளும் முடிந்தது. புதிய பங்காளிக்கு /search அனுப்பவும்.")
     else:
         waiting_users.discard(user_id)
         clear_partners(user_id)
         await db.update_status(user_id, "idle")
-        await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴛᴏ ᴀɴʏᴏɴᴇ.**")
+        await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴛᴏ ᴀɴʏᴏɴᴇ.**\nநீங்கள் இன்னும் இணைக்கப்படவில்லை.")
 
 # ----------------- Relay Messages & Media -----------------
 
@@ -617,7 +646,11 @@ async def relay_all(client: Client, message: Message):
                 await db.reset_partner(user_id)
 
     if not partner_ids:
-        await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴ�ᴛ ᴄᴏɴɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴᴇʀ. ᴜꜱᴇ /ꜱᴇᴀʀᴄʜ.**")
+        await message.reply_text(
+            "⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴᴇʀ.**\n"
+            "நீங்கள் இன்னும் இணைக்கப்படவில்லை\n"
+            "பங்காளியை தேட /search அனுப்பவும்"
+        )
         return
 
     # --- Personal information policy filter ---
@@ -627,6 +660,11 @@ async def relay_all(client: Client, message: Message):
     if is_personal_info(text_content):
         print(f"[POLICY] Blocked personal info from {user_id} to {partner_ids}")
         await message.reply_text(PERSONAL_INFO_WARNING)
+        try:
+            stick = await client.send_sticker(user_id, POLICY_STICKER_ID)
+            client.loop.create_task(schedule_deletion(client, user_id, [stick.id], delay=AUTO_DELETE_DELAY))
+        except Exception:
+            pass
         return
 
     # --- Multi-partner relay ---

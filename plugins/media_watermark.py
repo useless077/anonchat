@@ -13,12 +13,15 @@ from config import WATERMARK_SOURCE_IDS
 
 # ---------------- CONFIG ----------------
 
-WATERMARK_TEXT = "@xTamilGroup"
+WATERMARK_TEXT = "@XtamilChat"
 
 WATERMARK_OPACITY = 128  # 50%
 WATERMARK_MARGIN = 18
 WATERMARK_BOTTOM_OFFSET = 80
 WATERMARK_FONT_SIZE = 28
+
+# GIFs are usually small, so the watermark box shrinks for them
+GIF_WATERMARK_SCALE = 0.62
 
 GIF_MAX_FRAMES = 500
 ALBUM_WAIT = 2.0
@@ -67,14 +70,14 @@ def _font(size):
 
 # ---------------- WATERMARK ----------------
 
-def _watermark(image):
+def _watermark(image, scale=1.0):
     base = image.convert("RGBA")
 
     width, height = base.size
     draw = ImageDraw.Draw(base, "RGBA")
 
     font = _font(
-        max(12, min(WATERMARK_FONT_SIZE, width // 18))
+        max(12, int(min(WATERMARK_FONT_SIZE, width // 18) * scale))
     )
 
     box = draw.textbbox(
@@ -87,9 +90,9 @@ def _watermark(image):
     text_w = box[2] - box[0]
     text_h = box[3] - box[1]
 
-    icon = max(24, min(48, height // 12, width // 12))
-    gap = max(5, icon // 5)
-    pad = max(6, icon // 4)
+    icon = int(max(24, min(48, height // 12, width // 12)) * scale)
+    gap = max(4, int(icon * 0.22))
+    pad = max(5, int(icon * 0.28))
 
     total_w = pad * 2 + icon + gap + text_w
     total_h = max(icon, text_h) + pad * 2
@@ -135,7 +138,7 @@ def _watermark(image):
     draw.rounded_rectangle(
         (x, y, x + total_w, y + total_h),
         radius=max(7, pad),
-        fill=(0, 0, 0, 128)
+        fill=(0, 0, 0, 150)
     )
 
     # Telegram-style icon
@@ -145,17 +148,16 @@ def _watermark(image):
 
     draw.ellipse(
         (cx-r, cy-r, cx+r, cy+r),
-        fill=(34, 158, 221, WATERMARK_OPACITY)
+        fill=(34, 158, 221, 235)
     )
 
     draw.polygon(
         [
-            (cx-icon*0.30, cy-icon*0.02),
-            (cx+icon*0.31, cy-icon*0.27),
-            (cx+icon*0.10, cy+icon*0.31),
-            (cx-icon*0.02, cy+icon*0.08),
+            (cx - 0.42 * r, cy - 0.08 * r),
+            (cx + 0.46 * r, cy - 0.30 * r),
+            (cx + 0.05 * r, cy + 0.38 * r),
         ],
-        fill=(255, 255, 255, WATERMARK_OPACITY)
+        fill=(255, 255, 255, 255)
     )
 
     # Text
@@ -215,7 +217,8 @@ def watermark_gif(src, dst):
 
             frames.append(
                 _watermark(
-                    frame.convert("RGBA")
+                    frame.convert("RGBA"),
+                    scale=GIF_WATERMARK_SCALE
                 ).convert("RGB")
             )
 
@@ -281,6 +284,12 @@ async def process_single_photo(client, message):
                 caption=message.caption or "",
                 has_spoiler=True
             )
+
+            # The watermarked version replaced it: remove the original
+            try:
+                await message.delete()
+            except Exception as exc:
+                print(f"[WATERMARK] Could not delete original photo: {exc}")
 
             print(
                 f"[WATERMARK] Photo sent to "
@@ -384,6 +393,15 @@ async def process_photo_album(client, messages):
                     media=media
                 )
 
+            # The watermarked album replaced it: remove the originals
+            try:
+                await client.delete_messages(
+                    destination,
+                    [m.id for m in messages if m.photo]
+                )
+            except Exception as exc:
+                print(f"[WATERMARK] Could not delete original album: {exc}")
+
             print(
                 f"[WATERMARK] Album sent to "
                 f"source channel {destination}"
@@ -483,6 +501,12 @@ async def process_gif(client, message):
                 animation=str(output),
                 caption=message.caption or ""
             )
+
+            # The watermarked GIF replaced it: remove the original
+            try:
+                await message.delete()
+            except Exception as exc:
+                print(f"[WATERMARK] Could not delete original GIF: {exc}")
 
             print(
                 f"[WATERMARK] GIF sent to "
