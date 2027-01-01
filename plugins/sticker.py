@@ -6,6 +6,8 @@ import tempfile
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.errors import FloodWait
+from pyrogram import raw
+from pyrogram.types import Sticker
 from config import ADMIN_IDS
 
 async def retry_floodwait(action):
@@ -48,9 +50,33 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
     status = await message.reply("Fetching the original sticker pack...")
     temp_dir = tempfile.mkdtemp(prefix="repack_")
     try:
-        # Sticker sets are fetched with get_sticker_set, not chat history.
-        sticker_set = await client.get_sticker_set(old_pack)
-        stickers = list(sticker_set.stickers or [])
+        # Pyrofork's high-level get_sticker_set() returns pack metadata only.
+        # Fetch the raw Telegram result to access its actual sticker documents.
+        raw_set = await client.invoke(
+            raw.functions.messages.GetStickerSet(
+                stickerset=raw.types.InputStickerSetShortName(
+                    short_name=old_pack
+                ),
+                hash=0
+            )
+        )
+        documents = list(getattr(raw_set, "documents", []) or [])
+        if not documents:
+            return await status.edit(
+                "The original sticker pack returned no sticker documents."
+            )
+
+        # Convert raw Telegram documents into Pyrogram Sticker objects so
+        # download_media receives valid file IDs and sticker metadata.
+        stickers = []
+        for document in documents:
+            attributes = {
+                type(attribute): attribute
+                for attribute in (getattr(document, "attributes", []) or [])
+            }
+            sticker = await Sticker._parse(client, document, attributes)
+            stickers.append(sticker)
+
         if not stickers:
             return await status.edit("The original sticker pack is empty.")
 
