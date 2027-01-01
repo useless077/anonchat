@@ -514,8 +514,8 @@ def watermark_animation_video(src, dst):
         "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
         "text='@xTamilGroup':fontcolor=white@0.35:fontsize=28:"
         "box=1:boxcolor=black@0.35:boxborderw=8:"
-        "x=w-tw-18:y=h-th-80",
-        "-an", "-vf", "scale='min(720,iw)':-2:flags=lanczos",
+        "x=w-tw-18:y=h-th-80,scale='min(720,iw)':-2:flags=lanczos",
+        "-an",
         "-c:v", "libx264", "-preset", "medium", "-crf", "28",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dst)
     ]
