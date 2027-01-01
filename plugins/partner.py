@@ -446,7 +446,8 @@ async def start_search(client: Client, user_id: int, message: Message = None):
 
                 text_for_user1 = (
                     f"{emoji_string}\n\n"
-                    "🎉 **ᴄᴏɴɴɢʀᴀᴛᴜʟᴀᴛɪᴏɴꜱ! ʏᴏᴜ ᴀʀᴇ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴᴇʀ.**\n\n"
+                    "🎉 **ᴄᴏɴɴɢʀᴀᴛᴜʟᴀᴛɪᴏɴꜱ! ʏᴏᴜ ᴀʀᴇ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴᴇʀ!**\n"
+                    "🎊 **வாழ்த்துகள்! நீங்கள் இணைக்கப்பட்டுள்ளீர்கள்**\n\n"
                     "👤 **ᴘᴀʀᴛɴᴇʀ'ꜱ ᴅᴇᴛᴀɪʟꜱ:**\n"
                     f"• **ɴᴀᴍᴇ:** {partner2_name}\n"
                     f"• **ᴀɢᴇ:** {partner2_age}\n"
