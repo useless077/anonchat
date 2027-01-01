@@ -16,7 +16,7 @@ from config import WATERMARK_SOURCE_IDS
 
 WATERMARK_TEXT = "@xTamilGroup"
 
-WATERMARK_OPACITY = 128  # 50%
+WATERMARK_OPACITY = 89  # 35%
 WATERMARK_MARGIN = 18
 WATERMARK_BOTTOM_OFFSET = 80
 WATERMARK_FONT_SIZE = 28
@@ -248,7 +248,7 @@ def watermark_gif(src, dst):
             duration=durations,
             loop=loop,
             disposal=2,
-            optimize=False
+            optimize=True
         )
 
 
@@ -512,11 +512,12 @@ def watermark_animation_video(src, dst):
         "ffmpeg", "-y", "-i", str(src),
         "-vf",
         "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-        "text='@xTamilGroup':fontcolor=white@0.5:fontsize=28:"
-        "box=1:boxcolor=black@0.5:boxborderw=8:"
+        "text='@xTamilGroup':fontcolor=white@0.35:fontsize=28:"
+        "box=1:boxcolor=black@0.35:boxborderw=8:"
         "x=w-tw-18:y=h-th-80",
-        "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-        "-movflags", "+faststart", str(dst)
+        "-an", "-vf", "scale='min(720,iw)':-2:flags=lanczos",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "28",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dst)
     ]
     result = subprocess.run(
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
