@@ -376,8 +376,20 @@ async def log_message(app, sender_id, sender_name, msg: Message):
         return # Don't log spam
     
     # 2. Check for Duplicates (Don't log the same message 50 times)
-    # Create a unique hash based on user ID and the first 50 chars of text
-    content_hash = hashlib.md5(f"{sender_id}{text_content[:50]}".encode()).hexdigest()
+    # Give media its own stable key; empty-caption photos previously all
+    # shared the same hash and were incorrectly suppressed after the first one.
+    media_id = None
+    for media_name in ("photo", "video", "document", "sticker", "animation"):
+        media = getattr(msg, media_name, None)
+        if media:
+            media_id = getattr(media, "file_unique_id", None) or getattr(media, "file_id", None)
+            if media_id:
+                break
+
+    duplicate_key = media_id or text_content[:50] or f"message:{msg.id}"
+    content_hash = hashlib.md5(
+        f"{sender_id}:{duplicate_key}".encode("utf-8")
+    ).hexdigest()
     if content_hash in recent_logs_cache:
         return
     else:
@@ -396,7 +408,7 @@ async def log_message(app, sender_id, sender_name, msg: Message):
     elif msg.photo:
         await app.send_photo(
             config.LOG_USERS,
-            msg.photo[-1].file_id,
+            msg.photo.file_id,
             caption=f"📸 Photo from <a href='tg://user?id={sender_id}'>{sender_name}</a>",
             parse_mode=enums.ParseMode.HTML
         )

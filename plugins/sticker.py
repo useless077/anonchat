@@ -60,7 +60,18 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
                 hash=0
             )
         )
-        documents = list(getattr(raw_set, "documents", []) or [])
+        # The high-level StickerSet has metadata only; the raw API response
+        # contains the actual sticker documents in .documents (not .stickers).
+        if not hasattr(raw_set, "documents"):
+            raise RuntimeError(
+                "Unexpected Telegram response "
+                f"{type(raw_set).__name__}: missing documents field"
+            )
+        documents = list(raw_set.documents or [])
+        print(
+            f"[REPACK] Raw sticker response: {type(raw_set).__name__}; "
+            f"documents={len(documents)}"
+        )
         if not documents:
             return await status.edit(
                 "The original sticker pack returned no sticker documents."
@@ -74,7 +85,11 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
                 type(attribute): attribute
                 for attribute in (getattr(document, "attributes", []) or [])
             }
-            sticker = await Sticker._parse(client, document, attributes)
+            sticker = await Sticker._parse(
+                client,
+                document,
+                attributes
+            )
             stickers.append(sticker)
 
         if not stickers:
