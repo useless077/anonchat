@@ -22,11 +22,15 @@ async def retry_floodwait(action):
             print(f"[REPACK] FloodWait: waiting {wait_time}s")
             await asyncio.sleep(wait_time)
 
-def make_pack_short_name(requested_name: str, bot_username: str) -> str:
+def make_pack_short_name(requested_name: str, bot_username: str, attempt: int = 1) -> str:
+    """Telegram short name like `<base>[_<n>]_by_<bot>`; on a name clash the
+    caller retries with attempt=2,3,... so packs auto-number themselves."""
     base = re.sub(r"[^a-zA-Z0-9_]+", "_", requested_name).strip("_")
     base = re.sub(r"_+", "_", base)
     if not base or not base[0].isalpha():
         base = "pack_" + base
+    if attempt > 1:
+        base = f"{base}_{attempt}"
     suffix = f"_by_{bot_username.lower()}"
     base = base[:max(1, 64 - len(suffix))].rstrip("_")
     return f"{base}{suffix}"[:64]
@@ -39,14 +43,14 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
     old_pack = replied.sticker.set_name
     if not old_pack:
         return await message.reply("This sticker is not part of a sticker pack.")
+    # Default naming: /repack alone clones as "New Pack N @XtamilChat",
+    # /repack my_name clones as "My_name N"... numbers auto-increment.
     if len(message.command) < 2:
-        return await message.reply(
-            "Usage: /repack new_pack_name New Pack Title\n"
-            "Reply to any sticker from the pack you want to clone."
-        )
+        requested_name = "new_pack"
+    else:
+        requested_name = message.command[1]
 
-    requested_name = message.command[1]
-    new_title = " ".join(message.command[2:]).strip().strip('"') or requested_name
+    new_title = " ".join(message.command[2:]).strip().strip('"') or requested_name.replace("_", " ").title()
     if not 1 <= len(new_title) <= 64:
         return await message.reply("Pack title must be between 1 and 64 characters.")
 
@@ -101,7 +105,7 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
         me = await client.get_me()
         if not me.username:
             return await status.edit("Bot username is unavailable.")
-        new_name = make_pack_short_name(requested_name, me.username)
+        new_name = make_pack_short_name(requested_name, me.username)  # first candidate; retried below
 
         downloaded = []
         await status.edit(f"Downloading {len(stickers)} stickers...")
@@ -130,16 +134,21 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
             else "static"
         )
 
-        async def bot_api_upload(method, file_path, emoji, create=False):
+        async def bot_api_upload(method, file_path, emoji, create=False,
+                                 name=None, title=None):
+            # name/title read the CURRENT pack being created (retry loop may
+            # have switched to New Pack 2, 3, ...)
+            name = name or new_name
+            title = title or new_title
             form = aiohttp.FormData()
             if create:
                 form.add_field("user_id", str(owner_id))
-                form.add_field("name", new_name)
-                form.add_field("title", new_title)
+                form.add_field("name", name)
+                form.add_field("title", title)
                 form.add_field("sticker_format", sticker_format)
             else:
                 form.add_field("user_id", str(owner_id))
-                form.add_field("name", new_name)
+                form.add_field("name", name)
 
             sticker_spec = {
                 "sticker": "attach://sticker_file",
@@ -174,7 +183,29 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
             return payload.get("result")
 
         first_file, first_emoji = downloaded[0]
-        await bot_api_upload("createNewStickerSet", first_file, first_emoji, create=True)
+
+        # "sticker set name is already occupied" → try New Pack 2, 3, ...
+        created = False
+        attempt = 0
+        while attempt < 25:
+            attempt += 1
+            new_name = make_pack_short_name(requested_name, me.username, attempt)
+            new_title_final = new_title if attempt == 1 else f"{new_title} {attempt}"
+            try:
+                await bot_api_upload(
+                    "createNewStickerSet", first_file, first_emoji,
+                    create=True, name=new_name, title=new_title_final
+                )
+                created = True
+                break
+            except Exception as create_err:
+                if "already occupied" in str(create_err):
+                    continue  # next number
+                raise  # anything else is a real error
+
+        if not created:
+            raise RuntimeError("Could not find a free pack name after 25 attempts")
+
         count = 1
         for file_path, emoji in downloaded[1:]:
             await bot_api_upload("addStickerToSet", file_path, emoji)
@@ -186,6 +217,7 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
         await status.edit(
             "Sticker pack cloned successfully!\n\n"
             f"Pack: https://t.me/addstickers/{new_name}\n"
+            f"Title: {new_title_final}\n"
             f"Short name: {new_name}\n"
             f"Stickers: {count}"
         )
@@ -195,7 +227,7 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
         announcement = (
             "Dear all 💐 🎊 😋\n\n"
             "Use our new sticker pack!\n\n"
-            f"🔗 <a href=\"{pack_url}\">{escape(new_title)}</a>\n\n"
+            f"🔗 <a href=\"{pack_url}\">{escape(new_title_final)}</a>\n\n"
             "Keep supporting us ❤️"
         )
         try:

@@ -19,13 +19,16 @@ from config import WATERMARK_SOURCE_IDS
 
 WATERMARK_TEXT = "@XtamilChat"
 
-WATERMARK_OPACITY = 89  # 35%
+WATERMARK_OPACITY = 128  # 50%
 WATERMARK_MARGIN = 18
-WATERMARK_BOTTOM_OFFSET = 80
+# Badge sits a bit higher so it never covers the bottom edge of photos
+WATERMARK_BOTTOM_OFFSET = 96
 WATERMARK_FONT_SIZE = 28
 
-# GIFs are usually small, so the watermark box shrinks for them
-GIF_WATERMARK_SCALE = 0.45
+# Sizing: photos get a compact badge; animations/GIFs are small in
+# Telegram previews, so their badge shrinks further to stay subtle.
+PHOTO_WATERMARK_SCALE = 0.45
+GIF_WATERMARK_SCALE = 0.35
 
 GIF_MAX_FRAMES = 500
 ALBUM_WAIT = 2.0
@@ -181,7 +184,7 @@ def badge_png(width, height, path, scale=1.0):
 def watermark_photo(src, dst):
     with Image.open(src) as im:
 
-        result = _watermark(im.convert("RGB"))
+        result = _watermark(im.convert("RGB"), scale=PHOTO_WATERMARK_SCALE)
 
         result.convert("RGB").save(
             dst,
