@@ -4,12 +4,14 @@ import re
 from html import escape
 import shutil
 import tempfile
+import json
+import aiohttp
 from pyrogram import Client, filters
 from pyrogram.types import Message
 from pyrogram.errors import FloodWait
 from pyrogram import raw
 from pyrogram.types import Sticker
-from config import ADMIN_IDS
+from config import ADMIN_IDS, BOT_TOKEN
 
 async def retry_floodwait(action):
     while True:
@@ -116,24 +118,62 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
                 raise RuntimeError(f"Could not download sticker #{index}")
             downloaded.append((actual_path, sticker.emoji or "✨"))
 
-        first_file, first_emoji = downloaded[0]
-        await status.edit("Creating the new sticker pack...")
-        await retry_floodwait(lambda: client.create_sticker_set(
-            title=new_title,
-            short_name=new_name,
-            sticker=first_file,
-            user_id=me.id,
-            emoji=first_emoji
-        ))
+        await status.edit("Creating the new sticker pack with Telegram Bot API...")
+        owner_id = message.from_user.id if message.from_user else None
+        if not owner_id:
+            raise RuntimeError("Could not identify the admin who requested this pack.")
 
+        api_base = f"https://api.telegram.org/bot{BOT_TOKEN}"
+        sticker_format = (
+            "video" if stickers[0].is_video
+            else "animated" if stickers[0].is_animated
+            else "static"
+        )
+
+        async def bot_api_upload(method, file_path, emoji, create=False):
+            form = aiohttp.FormData()
+            if create:
+                form.add_field("user_id", str(owner_id))
+                form.add_field("name", new_name)
+                form.add_field("title", new_title)
+                form.add_field("sticker_format", sticker_format)
+            else:
+                form.add_field("user_id", str(owner_id))
+                form.add_field("name", new_name)
+
+            sticker_spec = {
+                "sticker": "attach://sticker_file",
+                "format": sticker_format,
+                "emoji_list": [emoji or "✨"]
+            }
+            form.add_field("sticker", json.dumps(sticker_spec))
+            with open(file_path, "rb") as upload:
+                form.add_field(
+                    "sticker_file",
+                    upload,
+                    filename=os.path.basename(file_path),
+                    content_type=(
+                        "application/x-tgsticker" if sticker_format == "animated"
+                        else "video/webm" if sticker_format == "video"
+                        else "image/webp"
+                    )
+                )
+                timeout = aiohttp.ClientTimeout(total=120)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.post(f"{api_base}/{method}", data=form) as response:
+                        payload = await response.json(content_type=None)
+            if not payload.get("ok"):
+                raise RuntimeError(
+                    f"Telegram Bot API {method} failed: "
+                    f"{payload.get('description', 'Unknown error')}"
+                )
+            return payload.get("result")
+
+        first_file, first_emoji = downloaded[0]
+        await bot_api_upload("createNewStickerSet", first_file, first_emoji, create=True)
         count = 1
         for file_path, emoji in downloaded[1:]:
-            await retry_floodwait(lambda: client.add_sticker_to_set(
-                set_short_name=new_name,
-                sticker=file_path,
-                user_id=me.id,
-                emoji=emoji
-            ))
+            await bot_api_upload("addStickerToSet", file_path, emoji)
             count += 1
             if count % 5 == 0 or count == len(downloaded):
                 await status.edit(f"Adding stickers... {count}/{len(downloaded)}")
