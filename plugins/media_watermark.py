@@ -127,12 +127,7 @@ def _draw_badge(overlay, width, height, scale=1.0):
     x = max(WATERMARK_MARGIN, (width - total_w) // 2)
     y = max(WATERMARK_MARGIN, height - WATERMARK_BOTTOM_OFFSET - total_h)
 
-    # Background
-    draw.rounded_rectangle(
-        (x, y, x + total_w, y + total_h),
-        radius=max(7, pad),
-        fill=(0, 0, 0, 150)
-    )
+    # No background box: keep the watermark transparent like the approved reference.
 
     # Telegram-style icon
     cx = x + pad + icon / 2
