@@ -1,6 +1,9 @@
 
 import asyncio
 import tempfile
+import subprocess
+
+import imageio_ffmpeg
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageSequence
@@ -15,7 +18,7 @@ from config import WATERMARK_SOURCE_IDS
 
 WATERMARK_TEXT = "@XtamilChat"
 
-WATERMARK_OPACITY = 128  # 50%
+WATERMARK_OPACITY = 89  # 35%
 WATERMARK_MARGIN = 18
 WATERMARK_BOTTOM_OFFSET = 80
 WATERMARK_FONT_SIZE = 28
@@ -41,13 +44,18 @@ async def safe_send(func, **kwargs):
 
         except FloodWait as e:
             wait_time = e.value + 1
-
-            print(
-                f"[WATERMARK] FloodWait: "
-                f"waiting {wait_time} seconds"
-            )
-
+            print(f"[WATERMARK] FloodWait: waiting {wait_time} seconds")
             await asyncio.sleep(wait_time)
+
+
+async def safe_delete(client, chat_id, message_ids):
+    """Delete originals only after their watermarked replacements were sent."""
+    try:
+        await client.delete_messages(chat_id, message_ids)
+        return True
+    except Exception as exc:
+        print(f"[WATERMARK] Original message deletion failed in {chat_id}: {exc}")
+        return False
 
 
 # ---------------- FONT ----------------
@@ -71,10 +79,14 @@ def _font(size):
 # ---------------- WATERMARK ----------------
 
 def _watermark(image, scale=1.0):
-    base = image.convert("RGBA")
+    # Draw on a transparent overlay, then alpha-composite it onto the
+    # original frame (proper opacity). `scale` shrinks the whole badge
+    # for GIFs so it does not dominate small frames.
+    base = image.convert("RGB")
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
 
     width, height = base.size
-    draw = ImageDraw.Draw(base, "RGBA")
+    draw = ImageDraw.Draw(overlay, "RGBA")
 
     font = _font(
         max(12, int(min(WATERMARK_FONT_SIZE, width // 18) * scale))
@@ -175,7 +187,7 @@ def _watermark(image, scale=1.0):
         stroke_fill=(0, 0, 0, WATERMARK_OPACITY)
     )
 
-    return base
+    return Image.alpha_composite(base.convert("RGBA"), overlay).convert("RGB")
 
 
 # ---------------- PHOTO ----------------
@@ -240,7 +252,7 @@ def watermark_gif(src, dst):
             duration=durations,
             loop=loop,
             disposal=2,
-            optimize=False
+            optimize=True
         )
 
 
@@ -285,16 +297,8 @@ async def process_single_photo(client, message):
                 has_spoiler=True
             )
 
-            # The watermarked version replaced it: remove the original
-            try:
-                await message.delete()
-            except Exception as exc:
-                print(f"[WATERMARK] Could not delete original photo: {exc}")
-
-            print(
-                f"[WATERMARK] Photo sent to "
-                f"source channel {destination}"
-            )
+            await safe_delete(client, destination, message.id)
+            print(f"[WATERMARK] Replaced photo {message.id} in {destination}")
 
     except Exception as exc:
         print(f"[PHOTO PROCESS ERROR] {exc}")
@@ -375,8 +379,12 @@ async def process_photo_album(client, messages):
             if not media:
                 return
 
-            if len(media) == 1:
+            # Do not remove any original album item if even one item failed processing.
+            if len(media) != len(messages):
+                print("[WATERMARK] Album incomplete; originals kept")
+                return
 
+            if len(media) == 1:
                 await safe_send(
                     client.send_photo,
                     chat_id=destination,
@@ -384,28 +392,19 @@ async def process_photo_album(client, messages):
                     caption=media[0].caption,
                     has_spoiler=True
                 )
-
             else:
-
                 await safe_send(
                     client.send_media_group,
                     chat_id=destination,
                     media=media
                 )
 
-            # The watermarked album replaced it: remove the originals
-            try:
-                await client.delete_messages(
-                    destination,
-                    [m.id for m in messages if m.photo]
-                )
-            except Exception as exc:
-                print(f"[WATERMARK] Could not delete original album: {exc}")
-
-            print(
-                f"[WATERMARK] Album sent to "
-                f"source channel {destination}"
+            await safe_delete(
+                client,
+                destination,
+                [item.id for item in messages]
             )
+            print(f"[WATERMARK] Replaced album ({len(messages)} items) in {destination}")
 
     except Exception as exc:
         print(f"[ALBUM PROCESS ERROR] {exc}")
@@ -502,19 +501,66 @@ async def process_gif(client, message):
                 caption=message.caption or ""
             )
 
-            # The watermarked GIF replaced it: remove the original
-            try:
-                await message.delete()
-            except Exception as exc:
-                print(f"[WATERMARK] Could not delete original GIF: {exc}")
-
-            print(
-                f"[WATERMARK] GIF sent to "
-                f"source channel {destination}"
-            )
+            await safe_delete(client, destination, message.id)
+            print(f"[WATERMARK] Replaced GIF {message.id} in {destination}")
 
     except Exception as exc:
         print(f"[GIF PROCESS ERROR] {exc}")
+
+
+# ---------------- TELEGRAM ANIMATION (MP4) ----------------
+
+def watermark_animation_video(src, dst):
+    """Telegram commonly stores GIF-style animations as MP4 documents."""
+    # Use the FFmpeg binary bundled by imageio-ffmpeg; buildpack deployments
+    # may not include OS-level apt packages.
+    ffmpeg_binary = imageio_ffmpeg.get_ffmpeg_exe()
+    command = [
+        ffmpeg_binary, "-y", "-i", str(src),
+        "-vf",
+        "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
+        "text='@xTamilGroup':fontcolor=white@0.35:fontsize=28:"
+        "box=1:boxcolor=black@0.35:boxborderw=8:"
+        "x=w-tw-18:y=h-th-80,scale='min(720,iw)':-2:flags=lanczos",
+        "-an",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "28",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dst)
+    ]
+    result = subprocess.run(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, check=False
+    )
+    if result.returncode != 0 or not Path(dst).exists():
+        raise RuntimeError(
+            f"FFmpeg animation watermark failed: {result.stderr[-1200:]}"
+        )
+
+
+async def process_animation_video(client, message):
+    destination = message.chat.id
+    try:
+        print(f"[WATERMARK] Processing Telegram animation {message.id}")
+        with tempfile.TemporaryDirectory(prefix="anonchat_animation_") as folder:
+            source = Path(folder) / "input.mp4"
+            output = Path(folder) / "output.mp4"
+            downloaded = await message.download(file_name=str(source))
+            if not downloaded:
+                print("[WATERMARK] Animation download failed")
+                return
+
+            await asyncio.to_thread(
+                watermark_animation_video, downloaded, str(output)
+            )
+            await safe_send(
+                client.send_animation,
+                chat_id=destination,
+                animation=str(output),
+                caption=message.caption or ""
+            )
+            await safe_delete(client, destination, message.id)
+            print(f"[WATERMARK] Replaced animation {message.id} in {destination}")
+    except Exception as exc:
+        print(f"[ANIMATION PROCESS ERROR] {exc}")
 
 
 # ---------------- PHOTO HANDLER ----------------
@@ -540,31 +586,54 @@ async def watermark_photos(client, message):
     )
 
 
-# ---------------- GIF DOCUMENT HANDLER ----------------
+# ---------------- GIF / TELEGRAM ANIMATION HANDLER ----------------
 
 @Client.on_message(
-    filters.channel & filters.document,
+    filters.channel,
     group=20
 )
-async def watermark_gif_documents(client, message):
-
+async def watermark_telegram_animations(client, message):
+    """Handle both Telegram animation media and GIF files sent as documents."""
     if message.chat.id not in WATERMARK_SOURCE_IDS:
         return
 
-    mime_type = (
-        message.document.mime_type or ""
-    ).lower()
-
-    # Ignore ordinary videos and other documents.
-    if mime_type != "image/gif":
+    # Telegram-native GIF-style animation (usually delivered as MP4).
+    if message.animation:
+        await process_animation_video(client, message)
         return
 
-    print(
-        f"[WATERMARK] GIF received "
-        f"from {message.chat.id}"
-    )
+    # Telegram may expose GIF-style media as Animation, Video, or Document.
+    # Handle all common representations instead of relying on the filename
+    # starting with "animation".
+    if message.video:
+        print(f"[WATERMARK] Video media received from {message.chat.id}")
+        await process_animation_video(client, message)
+        return
 
-    await process_gif(
-        client,
-        message
-    )
+    if not message.document:
+        return
+
+    mime_type = (message.document.mime_type or "").lower()
+    file_name = (message.document.file_name or "").lower()
+    attributes = getattr(message.document, "attributes", []) or []
+    attribute_names = {attribute.__class__.__name__ for attribute in attributes}
+    is_animated_document = "DocumentAttributeAnimated" in attribute_names
+
+    if mime_type == "image/gif" or file_name.endswith(".gif"):
+        print(f"[WATERMARK] GIF document received from {message.chat.id}")
+        await process_gif(client, message)
+    elif (
+        is_animated_document
+        or mime_type.startswith("video/")
+        or file_name.endswith((".mp4", ".m4v", ".mov", ".webm"))
+    ):
+        print(
+            f"[WATERMARK] Video/animation document received "
+            f"(mime={mime_type}, name={file_name})"
+        )
+        await process_animation_video(client, message)
+    else:
+        print(
+            f"[WATERMARK] Skipped unsupported document "
+            f"(mime={mime_type}, name={file_name})"
+        )

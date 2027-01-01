@@ -89,7 +89,7 @@ async def load_ai_state():
         all_enabled = await db.get_all_ai_enabled_chats()
         if all_enabled:
             ai_enabled_groups = set(all_enabled)
-        print(f"[AI] Loaded {len(ai_enabled_groups)} AI-enabled groups from DB: {ai_enabled_groups}")
+        print(f"[AI] Loaded {len(ai_enabled_groups)} AI-enabled groups from DB")
     except Exception as e:
         print(f"[AI] Error loading AI state from DB: {e}")
 
@@ -202,10 +202,10 @@ async def cache_media(client: Client, message: Message):
         return
     if message.sticker:
         sticker_cache.append(message.sticker.file_id)
-        print(f"[AI] Cached sticker: {message.sticker.file_id}")
+        # Routine media-cache updates are intentionally not logged.
     elif message.animation:
         gif_cache.append(message.animation.file_id)
-        print(f"[AI] Cached GIF: {message.animation.file_id}")
+        # Routine media-cache updates are intentionally not logged.
 
 # ==========================================================
 #  AI REPLY GENERATOR HELPER
@@ -316,7 +316,7 @@ async def send_mixed_response(client: Client, chat_id: int, message_id: int, tex
 # ==========================================================
 #  MAIN AI RESPONDER (FIXED FOR COMPLETE AUTO-DELETE)
 # ==========================================================
-@Client.on_message(filters.group & ~filters.command(["ai", "autodelete", "spam", "start", "search", "next", "end", "myprofile", "profile", "cancel"]))
+@Client.on_message(filters.group & ~filters.command(["ai", "autodelete", "spam", "start", "search", "next", "end", "myprofile", "profile", "cancel", "gpic", "ban", "unban", "gban", "ungban", "unglobalban", "repack"]))
 async def ai_responder(client: Client, message: Message):
     if not groq_client:
         return

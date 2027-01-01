@@ -1,18 +1,20 @@
-
 # Official Python 3.9 slim image
 FROM python:3.9-slim
 
 WORKDIR /app
 
-# Install system dependencies including FFmpeg
+# Install FFmpeg and fonts required by the animation watermark filter
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
     git \
     ffmpeg \
+    fontconfig \
+    fonts-dejavu-core \
+    && ffmpeg -version \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user
+# Create a non-root user
 RUN useradd -m myuser
 
 # Copy requirements
