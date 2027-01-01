@@ -84,61 +84,60 @@ def _font(size):
 # ---------------- WATERMARK ----------------
 
 def _draw_badge(overlay, width, height, scale=1.0):
-    """Draw the watermark badge (bg + Telegram plane + text) onto a
-    transparent overlay of size (width, height), same style everywhere."""
+    """Draw a transparent, centered Telegram watermark matching the approved reference."""
     draw = ImageDraw.Draw(overlay, "RGBA")
 
-    # Font sized to the frame width so the badge scales WITH the image:
-    # big camera photos get a clearly readable badge, small GIFs a subtle
-    # one. Absolute cap keeps it from ever becoming huge.
-    # Min 16px floor avoids tiny badges on 250px GIFs
-    font_px = max(12, int((width / 72) * scale))
-    font = _font(min(38, font_px))
+    # Keep the lettering modest; size scales independently for portrait/landscape.
+    font_px = max(12, min(38, int((width / 72) * scale)))
+    font = _font(font_px)
+    stroke = max(1, int(font_px * 0.075))
 
-    box = draw.textbbox(
-        (0, 0),
-        WATERMARK_TEXT,
-        font=font,
-        stroke_width=1
-    )
-
-    text_w = box[2] - box[0]
-    text_h = box[3] - box[1]
+    at_text = "@"
+    name_text = "XtamilChat"
+    at_box = draw.textbbox((0, 0), at_text, font=font, stroke_width=stroke)
+    name_box = draw.textbbox((0, 0), name_text, font=font, stroke_width=stroke)
+    at_w, at_h = at_box[2] - at_box[0], at_box[3] - at_box[1]
+    name_w, name_h = name_box[2] - name_box[0], name_box[3] - name_box[1]
 
     icon = int(max(16, min(48, height // 16, width // 16)) * scale)
-    gap = max(3, int(icon * 0.22))
-    pad = max(3, int(icon * 0.28))
-
+    gap = max(4, int(icon * 0.22))
+    text_gap = max(1, int(font_px * 0.04))
+    text_w = at_w + text_gap + name_w
+    text_h = max(at_h, name_h)
+    underline_h = max(5, int(font_px * 0.20))
+    content_h = max(icon, text_h + underline_h)
+    pad = max(2, int(icon * 0.10))
     total_w = pad * 2 + icon + gap + text_w
-    total_h = max(icon, text_h) + pad * 2
+    total_h = content_h + pad * 2
 
     if total_w > width - WATERMARK_MARGIN * 2:
-        scale = (width - WATERMARK_MARGIN * 2) / total_w
-        font = _font(max(10, int(font.size * scale)))
-        box = draw.textbbox((0, 0), WATERMARK_TEXT, font=font, stroke_width=1)
-        text_w = box[2] - box[0]
-        text_h = box[3] - box[1]
-        icon = max(20, int(icon * scale))
-        gap = max(4, int(gap * scale))
-        pad = max(4, int(pad * scale))
+        shrink = (width - WATERMARK_MARGIN * 2) / total_w
+        font = _font(max(10, int(font.size * shrink)))
+        stroke = max(1, int(font.size * 0.075))
+        at_box = draw.textbbox((0, 0), at_text, font=font, stroke_width=stroke)
+        name_box = draw.textbbox((0, 0), name_text, font=font, stroke_width=stroke)
+        at_w, at_h = at_box[2] - at_box[0], at_box[3] - at_box[1]
+        name_w, name_h = name_box[2] - name_box[0], name_box[3] - name_box[1]
+        icon = max(16, int(icon * shrink))
+        gap = max(3, int(gap * shrink))
+        text_gap = max(1, int(text_gap * shrink))
+        underline_h = max(4, int(font.size * 0.20))
+        content_h = max(icon, max(at_h, name_h) + underline_h)
+        pad = max(2, int(pad * shrink))
+        text_w = at_w + text_gap + name_w
         total_w = pad * 2 + icon + gap + text_w
-        total_h = max(icon, text_h) + pad * 2
+        total_h = content_h + pad * 2
 
     x = max(WATERMARK_MARGIN, (width - total_w) // 2)
-    y = max(WATERMARK_MARGIN, height - WATERMARK_BOTTOM_OFFSET - total_h)
+    # Position is proportional to frame height, matching the lower-center reference.
+    bottom_offset = max(24, int(height * 0.085))
+    y = max(WATERMARK_MARGIN, height - bottom_offset - total_h)
 
-    # No background box: keep the watermark transparent like the approved reference.
-
-    # Telegram-style icon
+    # Telegram icon: no enclosing black badge/background.
     cx = x + pad + icon / 2
-    cy = y + pad + icon / 2
+    cy = y + pad + content_h / 2
     r = icon / 2
-
-    draw.ellipse(
-        (cx-r, cy-r, cx+r, cy+r),
-        fill=(34, 158, 221, 235)
-    )
-
+    draw.ellipse((cx-r, cy-r, cx+r, cy+r), fill=(34, 158, 221, 235))
     draw.polygon(
         [
             (cx - 0.42 * r, cy - 0.08 * r),
@@ -148,18 +147,40 @@ def _draw_badge(overlay, width, height, scale=1.0):
         fill=(255, 255, 255, 255)
     )
 
-    # Text
     text_x = x + pad + icon + gap
-    text_y = y + (total_h - text_h) // 2 - box[1]
+    text_y = y + pad + (content_h - max(at_h, name_h) - underline_h) // 2
+    outline = (0, 0, 0, WATERMARK_OPACITY)
+    text_alpha = WATERMARK_OPACITY
 
+    # Yellow @ followed by white channel name, both with a dark outline for contrast.
     draw.text(
-        (text_x, text_y),
-        WATERMARK_TEXT,
+        (text_x, text_y - at_box[1]),
+        at_text,
         font=font,
-        fill=(255, 255, 255, WATERMARK_OPACITY),
-        stroke_width=1,
-        stroke_fill=(0, 0, 0, WATERMARK_OPACITY)
+        fill=(255, 220, 0, text_alpha),
+        stroke_width=stroke,
+        stroke_fill=outline
     )
+    name_x = text_x + at_w + text_gap
+    draw.text(
+        (name_x, text_y - name_box[1]),
+        name_text,
+        font=font,
+        fill=(255, 255, 255, text_alpha),
+        stroke_width=stroke,
+        stroke_fill=outline
+    )
+
+    # Red curved underline under the name, as in the reference image.
+    underline_y = text_y + max(at_h, name_h) + max(2, int(font.size * 0.08))
+    points = [
+        (name_x, underline_y + underline_h * 0.45),
+        (name_x + name_w * 0.28, underline_y + underline_h * 0.95),
+        (name_x + name_w * 0.62, underline_y + underline_h * 0.65),
+        (name_x + name_w, underline_y + underline_h * 0.30),
+    ]
+    draw.line(points, fill=(0, 0, 0, text_alpha), width=max(3, int(font.size * 0.20)), joint="curve")
+    draw.line(points, fill=(235, 35, 55, text_alpha), width=max(2, int(font.size * 0.12)), joint="curve")
 
 
 def _watermark(image, scale=1.0):
