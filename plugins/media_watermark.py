@@ -25,10 +25,11 @@ WATERMARK_MARGIN = 18
 WATERMARK_BOTTOM_OFFSET = 96
 WATERMARK_FONT_SIZE = 28
 
-# Sizing: photos get a compact badge; animations/GIFs are small in
-# Telegram previews, so their badge shrinks further to stay subtle.
-PHOTO_WATERMARK_SCALE = 1.0
-GIF_WATERMARK_SCALE = 0.3
+# Separate watermark sizes for portrait and landscape media.
+# Landscape gets a little more scale so the badge stays readable on wide frames.
+PHOTO_PORTRAIT_SCALE = 1.25
+PHOTO_LANDSCAPE_SCALE = 1.5
+GIF_WATERMARK_SCALE = 0.7
 
 GIF_MAX_FRAMES = 500
 ALBUM_WAIT = 2.0
@@ -91,8 +92,8 @@ def _draw_badge(overlay, width, height, scale=1.0):
     # big camera photos get a clearly readable badge, small GIFs a subtle
     # one. Absolute cap keeps it from ever becoming huge.
     # Min 16px floor avoids tiny badges on 250px GIFs
-    font_px = max(11, int((width / 78) * scale))
-    font = _font(min(36, font_px))
+    font_px = max(13, int((width / 62) * scale))
+    font = _font(min(44, font_px))
 
     box = draw.textbbox(
         (0, 0),
@@ -104,7 +105,7 @@ def _draw_badge(overlay, width, height, scale=1.0):
     text_w = box[2] - box[0]
     text_h = box[3] - box[1]
 
-    icon = int(max(14, min(36, height // 16, width // 16)) * scale)
+    icon = int(max(16, min(48, height // 16, width // 16)) * scale)
     gap = max(3, int(icon * 0.22))
     pad = max(3, int(icon * 0.28))
 
@@ -187,7 +188,13 @@ def badge_png(width, height, path, scale=1.0):
 def watermark_photo(src, dst):
     with Image.open(src) as im:
 
-        result = _watermark(im.convert("RGB"), scale=PHOTO_WATERMARK_SCALE)
+        width, height = im.size
+        scale = (
+            PHOTO_LANDSCAPE_SCALE
+            if width >= height
+            else PHOTO_PORTRAIT_SCALE
+        )
+        result = _watermark(im.convert("RGB"), scale=scale)
 
         result.convert("RGB").save(
             dst,
@@ -565,7 +572,12 @@ def watermark_animation_video(src, dst):
     scaled_h = max(2, 2 * round(height * scaled_w / width / 2))
 
     badge_path = str(dst) + ".badge.png"
-    badge_png(scaled_w, scaled_h, badge_path, scale=1.0)
+    badge_scale = (
+        PHOTO_LANDSCAPE_SCALE
+        if scaled_w >= scaled_h
+        else PHOTO_PORTRAIT_SCALE
+    )
+    badge_png(scaled_w, scaled_h, badge_path, scale=badge_scale)
 
     command = [
         ffmpeg_binary, "-y", "-i", str(src), "-i", badge_path,
