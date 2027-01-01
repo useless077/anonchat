@@ -192,7 +192,7 @@ async def send_search_progress(client, user_id: int, message_obj: Message):
             text = (
                 f"🔍 **sᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ{'.' * dots_count}**\n"
                 f"⏱️ **ᴛɪᴍᴇ ʀᴇᴍᴀɪɴɪɴɢ:** {minutes:02d}:{seconds:02d}\n"
-                f"⚠️ **ᴜꜱᴇ /ᴄᴀɴᴄᴇʟ ᴛᴏ ꜱᴛᴏᴘ ꜱᴇᴀʀᴄʜɪɴɢ.**"
+                f"⚠️ Use /cancel to stop searching"
             )
             
             try:

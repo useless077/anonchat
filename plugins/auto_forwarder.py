@@ -40,7 +40,8 @@ CUSTOM_CAPTION_TEXT = (
     "🔥 New Video Uploaded 🔥\n\n"
     "Just add me in your group for more videos\n\n"
     "Start me and get your partner now 😜❤️\n\n"
-    "📍 ᴊᴏɪɴ ɴᴏᴡ @XtamilChat" 
+    "📍 ᴊᴏɪɴ ɴᴏᴡ @XtamilChat\n\n"
+    "🎬 ᴍᴏʀᴇ ᴠɪᴅᴇᴏꜱ ʜᴇʀᴇ ➜ https://t.me/addlist/DQ_udbUPZrs2NjI1"
 )
 
 processed_media_groups = {}

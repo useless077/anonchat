@@ -308,7 +308,7 @@ async def myprofile_cmd(client, message):
     user = await db.get_user(user_id)
     profile = user.get("profile", {}) if user else {}
     if not profile or not profile.get("gender"):
-        await message.reply_text("⚠️ **ʏᴏᴜ ʜᴀᴠᴇ ɴᴏᴛ ꜱᴇᴛ ᴘʀᴏꜰɪʟᴇ ʏᴇᴛ. ᴜꜱᴇ /ᴘʀᴏꜰɪʟᴇ**")
+        await message.reply_text("⚠️ **ʏᴏᴜ ʜᴀᴠᴇ ɴᴏᴛ ꜱᴇᴛ ᴘʀᴏꜰɪʟᴇ ʏᴇᴛ.**\\nUse /profile to create it")
         return
     caption = "👤 **ʏᴏᴜʀ ᴘʀᴏꜰɪʟᴇ**\n\n"
     caption += f"• **ɴᴀᴍᴇ:** {profile.get('name','')}\n"
@@ -352,7 +352,7 @@ async def start_search(client: Client, user_id: int, message: Message = None):
         current_partners = get_partners(user_id)
         if len(current_partners) >= config.MAX_PARTNERS:
             await _search_reply(client, user_id, message,
-                f"**ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴄʜᴀᴛᴛɪɴɢ ᴡɪᴛʜ ᴛʜᴇ ᴍᴀxɪᴍᴜᴍ ᴏꜰ {config.MAX_PARTNERS} ᴘᴀʀᴛɴᴇʀꜱ. ᴜꜱᴇ /ᴇɴᴅ ᴛᴏ ʟᴇᴀᴠᴇ ꜰɪʀꜱᴛ.**")
+                f"**ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴄʜᴀᴛᴛɪɴɢ ᴡɪᴛʜ ᴛʜᴇ ᴍᴀxɪᴍᴜᴍ ᴏꜰ {config.MAX_PARTNERS} ᴘᴀʀᴛɴᴇʀꜱ.**\nUse /end to leave first")
             return
         if user_id in waiting_users:
             await _search_reply(client, user_id, message,
@@ -437,7 +437,8 @@ async def start_search(client: Client, user_id: int, message: Message = None):
                 
                 # --- CONNECTION BUTTONS ---
                 buttons_user1 = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("⏭️ ɴ�ᴇᴋᴛ", callback_data="menu_next"), InlineKeyboardButton("🔌 ᴇɴᴅ", callback_data="menu_end")]
+                    [InlineKeyboardButton("⏭️ ɴᴇxᴛ", callback_data="menu_next"),
+                     InlineKeyboardButton("🔌 ᴇɴᴅ", callback_data="menu_end")]
                 ])
 
                 text_for_user1 = (
@@ -455,7 +456,8 @@ async def start_search(client: Client, user_id: int, message: Message = None):
                 partner1_gender = profile1.get("gender", "Not found")
                 
                 buttons_user2 = InlineKeyboardMarkup([
-                    [InlineKeyboardButton("⏭️ ɴ�ᴋᴛ", callback_data="menu_next"), InlineKeyboardButton("🔌 ᴇɴᴅ", callback_data="menu_end")]
+                    [InlineKeyboardButton("⏭️ ɴᴇxᴛ", callback_data="menu_next"),
+                     InlineKeyboardButton("🔌 ᴇɴᴅ", callback_data="menu_end")]
                 ])
 
                 text_for_user2 = (
@@ -714,14 +716,14 @@ async def relay_all(client: Client, message: Message):
     for pid in dead_partners:
         await disconnect_partner(
             client, user_id, pid,
-            partner_note="❌ **ᴄᴏɴɴᴇᴄᴛɪᴏɴ ʟᴏꜱᴛ. ᴜꜱᴇ /ꜱᴇᴀʀᴄʜ ꜰᴏʀ ᴀ ɴᴇᴡ ᴘᴀʀᴛɴᴇʀ.**"
+            partner_note="❌ **ᴄᴏɴɴᴇᴄᴛɪᴏɴ ʟᴏꜱᴛ.**\nUse /search for a new partner"
         )
 
     if dead_partners:
         remaining = len(get_partners(user_id))
         try:
             if remaining == 0:
-                await client.send_message(user_id, "❌ **ʏᴏᴜʀ ᴍᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ. ᴜꜱᴇ /ꜱᴇᴀʀᴄʜ ꜰᴏʀ ᴀ ɴᴇᴡ ᴘᴀʀᴛɴᴇʀ.**")
+                await client.send_message(user_id, "❌ **ʏᴏᴜʀ ᴍᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ.**\nUse /search for a new partner")
                 await db.update_status(user_id, "idle")
             else:
                 await client.send_message(user_id, f"❌ **ᴏɴᴇ ᴘᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ. {remaining} ᴘᴀʀᴛɴᴇʀ(ꜱ) ꜱᴛɪʟʟ ᴄʜᴀᴛᴛɪɴɢ.**")

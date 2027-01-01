@@ -78,14 +78,9 @@ def _font(size):
 
 # ---------------- WATERMARK ----------------
 
-def _watermark(image, scale=1.0):
-    # Draw on a transparent overlay, then alpha-composite it onto the
-    # original frame (proper opacity). `scale` shrinks the whole badge
-    # for GIFs so it does not dominate small frames.
-    base = image.convert("RGB")
-    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
-
-    width, height = base.size
+def _draw_badge(overlay, width, height, scale=1.0):
+    """Draw the watermark badge (bg + Telegram plane + text) onto a
+    transparent overlay of size (width, height), same style everywhere."""
     draw = ImageDraw.Draw(overlay, "RGBA")
 
     font = _font(
@@ -110,41 +105,19 @@ def _watermark(image, scale=1.0):
     total_h = max(icon, text_h) + pad * 2
 
     if total_w > width - WATERMARK_MARGIN * 2:
-
-        scale = (
-            width - WATERMARK_MARGIN * 2
-        ) / total_w
-
-        font = _font(
-            max(10, int(font.size * scale))
-        )
-
-        box = draw.textbbox(
-            (0, 0),
-            WATERMARK_TEXT,
-            font=font,
-            stroke_width=1
-        )
-
+        scale = (width - WATERMARK_MARGIN * 2) / total_w
+        font = _font(max(10, int(font.size * scale)))
+        box = draw.textbbox((0, 0), WATERMARK_TEXT, font=font, stroke_width=1)
         text_w = box[2] - box[0]
         text_h = box[3] - box[1]
-
         icon = max(20, int(icon * scale))
         gap = max(4, int(gap * scale))
         pad = max(4, int(pad * scale))
-
         total_w = pad * 2 + icon + gap + text_w
         total_h = max(icon, text_h) + pad * 2
 
-    x = max(
-        WATERMARK_MARGIN,
-        width - WATERMARK_MARGIN - total_w
-    )
-
-    y = max(
-        WATERMARK_MARGIN,
-        height - WATERMARK_BOTTOM_OFFSET - total_h
-    )
+    x = max(WATERMARK_MARGIN, width - WATERMARK_MARGIN - total_w)
+    y = max(WATERMARK_MARGIN, height - WATERMARK_BOTTOM_OFFSET - total_h)
 
     # Background
     draw.rounded_rectangle(
@@ -174,9 +147,7 @@ def _watermark(image, scale=1.0):
 
     # Text
     text_x = x + pad + icon + gap
-    text_y = (
-        y + (total_h - text_h) // 2 - box[1]
-    )
+    text_y = y + (total_h - text_h) // 2 - box[1]
 
     draw.text(
         (text_x, text_y),
@@ -187,7 +158,21 @@ def _watermark(image, scale=1.0):
         stroke_fill=(0, 0, 0, WATERMARK_OPACITY)
     )
 
+
+def _watermark(image, scale=1.0):
+    """Full-image watermark: badge drawn on a transparent overlay and
+    alpha-composited (proper opacity on photos and GIF files)."""
+    base = image.convert("RGB")
+    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    _draw_badge(overlay, base.size[0], base.size[1], scale=scale)
     return Image.alpha_composite(base.convert("RGBA"), overlay).convert("RGB")
+
+
+def badge_png(width, height, path, scale=1.0):
+    """Standalone transparent badge image (for FFmpeg overlay on videos)."""
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    _draw_badge(overlay, width, height, scale=scale)
+    overlay.save(path, "PNG")
 
 
 # ---------------- PHOTO ----------------
@@ -510,30 +495,65 @@ async def process_gif(client, message):
 
 # ---------------- TELEGRAM ANIMATION (MP4) ----------------
 
+def _probe_size(path):
+    """Read the input video dimensions from FFmpeg's banner output."""
+    ffmpeg_binary = imageio_ffmpeg.get_ffmpeg_exe()
+    result = subprocess.run(
+        [ffmpeg_binary, "-hide_banner", "-i", str(path)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False
+    )
+    for line in result.stderr.splitlines():
+        # look for e.g. "1920x1080" in the stream description
+        if "Video:" in line:
+            for token in line.split():
+                if "x" in token and token.replace("x", "").strip("0123456789") == "":
+                    w, _, h = token.partition("x")
+                    if w.strip().isdigit() and h.strip().isdigit():
+                        return int(w), int(h)
+    return None, None
+
+
 def watermark_animation_video(src, dst):
-    """Telegram commonly stores GIF-style animations as MP4 documents."""
+    """Telegram commonly stores GIF-style animations as MP4 documents.
+    The badge (Telegram plane + @XtamilChat) is generated with the same
+    PIL code used for photos and overlaid with FFmpeg — identical style."""
     # Use the FFmpeg binary bundled by imageio-ffmpeg; buildpack deployments
     # may not include OS-level apt packages.
     ffmpeg_binary = imageio_ffmpeg.get_ffmpeg_exe()
+
+    width, height = _probe_size(src)
+    if not width or not height:
+        raise RuntimeError("Could not probe animation size")
+
+    scaled_w = min(720, width)
+    scaled_h = max(2, 2 * round(height * scaled_w / width / 2))
+
+    badge_path = str(dst) + ".badge.png"
+    badge_png(scaled_w, scaled_h, badge_path, scale=1.0)
+
     command = [
-        ffmpeg_binary, "-y", "-i", str(src),
-        "-vf",
-        "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-        "text='@xTamilGroup':fontcolor=white@0.35:fontsize=28:"
-        "box=1:boxcolor=black@0.35:boxborderw=8:"
-        "x=w-tw-18:y=h-th-80,scale='min(720,iw)':-2:flags=lanczos",
+        ffmpeg_binary, "-y", "-i", str(src), "-i", badge_path,
+        "-filter_complex",
+        "[0:v]scale='min(720,iw)':-2:flags=lanczos[bg];"
+        "[bg][1:v]overlay=0:0:format=auto",
         "-an",
         "-c:v", "libx264", "-preset", "medium", "-crf", "28",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(dst)
     ]
-    result = subprocess.run(
-        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, check=False
-    )
-    if result.returncode != 0 or not Path(dst).exists():
-        raise RuntimeError(
-            f"FFmpeg animation watermark failed: {result.stderr[-1200:]}"
+    try:
+        result = subprocess.run(
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, check=False
         )
+        if result.returncode != 0 or not Path(dst).exists():
+            raise RuntimeError(
+                f"FFmpeg animation watermark failed: {result.stderr[-1200:]}"
+            )
+    finally:
+        try:
+            Path(badge_path).unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 async def process_animation_video(client, message):
