@@ -324,9 +324,9 @@ async def cancel_search_cmd(client, message):
     user_id = message.from_user.id
     
     if await cancel_search(user_id):
-        await message.reply_text("❌ **ꜱᴇᴀʀᴄʜ ᴄᴀɴᴄᴇʟʟᴇᴅ.**")
+        await message.reply_text("❌ **ꜱᴇᴀʀᴄʜ ᴄᴀɴᴄᴇʟʟᴇᴅ!**\nதேடல் ரத்து செய்யப்பட்டது 🚫")
     else:
-        await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ ʀɪɢʜᴛ ɴᴏᴡ.**")
+        await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ꜱᴇᴀʀᴄʜɪɴɢ ʀɪɢʜᴛ ɴᴏᴡ!**\nஇப்போது எந்த தேடலும் இல்லை 🤷\nபங்காளியை தேட /search")
 
 # ----------------- Search Partner -----------------
 async def _search_reply(client, user_id, message, text):
@@ -352,11 +352,14 @@ async def start_search(client: Client, user_id: int, message: Message = None):
         current_partners = get_partners(user_id)
         if len(current_partners) >= config.MAX_PARTNERS:
             await _search_reply(client, user_id, message,
-                f"**ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴄʜᴀᴛᴛɪɴɢ ᴡɪᴛʜ ᴛʜᴇ ᴍᴀxɪᴍᴜᴍ ᴏꜰ {config.MAX_PARTNERS} ᴘᴀʀᴛɴᴇʀꜱ.**\nUse /end to leave first")
+                f"⚠️ **ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴄʜᴀᴛᴛɪɴɢ ᴡɪᴛʜ ᴛʜᴇ ᴍᴀxɪᴍᴜᴍ ᴏꜰ {config.MAX_PARTNERS} ᴘᴀʀᴛɴᴇʀꜱ!**\n"
+                f"அதிகபட்ச {config.MAX_PARTNERS} பங்காளர்களுடன் ஏற்கனவே அரட்டையில் இருக்கிறீர்கள் 😅\n"
+                "Use /end to leave first")
             return
         if user_id in waiting_users:
             await _search_reply(client, user_id, message,
-                "**ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ... ᴘʟᴇᴀꜱᴇ ᴡᴇᴀɪᴛ.**")
+                "⏳ **ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ...**\n"
+                "ஏற்கனவே பங்காளியை தேடிக்கொண்டிருக்கிறோம்... காத்திருங்கள் ⏳")
             return
 
         waiting_users.add(user_id)
@@ -448,7 +451,7 @@ async def start_search(client: Client, user_id: int, message: Message = None):
                     f"• **ɴᴀᴍᴇ:** {partner2_name}\n"
                     f"• **ᴀɢᴇ:** {partner2_age}\n"
                     f"• **ɢᴇɴᴅᴇʀ:** {partner2_gender}\n\n"
-                    "**ꜱᴀʏ ʜɪ ᴛᴏ ꜱᴛᴀʀᴛ ᴛʜᴇ ᴄᴏɴᴠᴇʀꜱᴀᴛɪᴏɴ!**"
+                    "**ꜱᴀʏ ʜɪ ᴛᴏ ꜱᴛᴀʀᴛ ᴛʜᴇ ᴄᴏɴᴠᴇʀꜱᴀᴛɪᴏɴ!**\n💬 **அரட்டையை தொடங்க ஒரு வணக்கம் சொல்லுங்கள்!**"
                 )
                 
                 partner1_name = profile1.get("name", "Not found")
@@ -462,7 +465,8 @@ async def start_search(client: Client, user_id: int, message: Message = None):
 
                 text_for_user2 = (
                     f"{emoji_string}\n\n"
-                    "🎉 **ᴄᴏɴɢʀᴀᴛᴜʟᴀᴛɪᴏɴꜱ! ʏᴏᴜ ᴀʀᴇ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴᴇʀ.**\n\n"
+                    "🎉 **ᴄᴏɴɢʀᴀᴛᴜʟᴀᴛɪᴏɴꜱ! ʏᴏᴜ ᴀʀᴇ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴᴇʀ!**\n"
+                    "🎊 **வாழ்த்துகள்! நீங்கள் இணைக்கப்பட்டுள்ளீர்கள்**\n\n"
                     "👤 **ᴘᴀʀᴛɴᴇʀ'ꜱ ᴅᴇᴛᴀɪʟꜱ:**\n"
                     f"• **ɴᴀᴍᴇ:** {partner1_name}\n"
                     f"• **ᴀɢᴇ:** {partner1_age}\n"
@@ -556,9 +560,9 @@ async def menu_next_cb(client, query):
         await _log_disconnect_action(client, user_id, partners, "⏭️ **ᴘᴀʀᴛɴᴇʀ ꜱᴋɪᴘᴘᴇᴅ**")
         await end_all_chats(
             client, user_id,
-            partner_note="❌ **Your partner has left the chat. Use /search to find a new partner**"
+            partner_note="👋 **Your partner has left the chat!**\nஉங்கள் பங்காளி அரட்டையை விட்டு வெளியேறினார் 🏃‍♂️\nUse /search — புதிய பங்காளியை தேட /search"
         )
-        await client.send_message(user_id, "🔄 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ɴᴇxᴛ ᴍᴀʀᴛɴᴇʀ...**\nஅடுத்த பயனரை தேடுகிறோம்...")
+        await client.send_message(user_id, "🔄 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ɴᴇxᴛ ᴘᴀʀᴛɴᴇʀ...**\nஅடுத்த பயனரை தேடுகிறோம்... 🔎")
         await query.answer()
         await start_search(client, user_id)
     else:
@@ -577,14 +581,14 @@ async def menu_end_cb(client, query):
         await _log_disconnect_action(client, user_id, partners, "🔌 **ᴄʜᴀᴛ ᴇɴᴅᴇᴅ**")
         await end_all_chats(
             client, user_id,
-            partner_note="❌ **Your partner has disconnected. Use /search to find new partner.**"
+            partner_note="👋 **Your partner has disconnected!**\nஉங்கள் பங்காளி தொடர்பை துண்டித்துக்கொண்டார் ✂️\nUse /search — புதிய பங்காளிக்கு /search"
         )
-        await client.send_message(user_id, "❌ **You disconnected from the chat. Use /search to find new partner.**")
+        await client.send_message(user_id, "✅ **You disconnected from the chat!**\nநீங்கள் அரட்டையை முடித்தீர்கள் 👋\nபுதிய பங்காளிக்கு /search")
         await query.answer()
     else:
         # FIX: 'message' is not defined in callbacks. Use client.send_message
         await query.answer("You are not connected to anyone.")
-        await client.send_message(user_id, "⚠️ **You are not connected to anyone.**")
+        await client.send_message(user_id, "⚠️ **You are not connected to anyone!**\nநீங்கள் இன்னும் இணைக்கப்படவில்லை 🤷‍♂️\nபங்காளியை தேட /search")
         
 # ----------------- Next / End -----------------
 @Client.on_message(filters.private & filters.command("next"))
@@ -595,7 +599,7 @@ async def next_cmd(client, message):
         await _log_disconnect_action(client, user_id, partners, "⏭️ **ᴘᴀʀᴛɴᴇʀ ꜱᴋɪᴘᴘᴇᴅ**")
 
         # Disconnect from ALL partners (multi-partner safe)
-        await end_all_chats(client, user_id, partner_note="❌ **ʏᴏᴜʀ ᴘᴀʀᴛɴᴇʀ ʟᴇꜰᴛ.**\nஉங்கள் பங்காளி வெளியேறினார்.")
+        await end_all_chats(client, user_id, partner_note="👋 **ʏᴏᴜʀ ᴘᴀʀᴛɴᴇʀ ʟᴇꜰᴛ!**\nஉங்கள் பங்காளி வெளியேறினார் 🏃‍♂️\nUse /search — புதிய பங்காளிக்கு /search")
         await client.send_message(user_id, "🔄 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ɴᴇxᴛ ᴍᴀʀᴛɴᴇʀ...**\nஅடுத்த பயனரை தேடுகிறோம்...")
 
     await start_search(client, user_id, message)
@@ -612,13 +616,13 @@ async def end_chat(client: Client, message: Message):
         await _log_disconnect_action(client, user_id, partners, "🔌 **ᴄʜᴀᴛ ᴇɴᴅᴇᴅ**")
 
         # Disconnect from ALL partners (multi-partner safe)
-        await end_all_chats(client, user_id, partner_note="❌ **ʏᴏᴜʀ ᴍᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ.**\nஉங்கள் பங்காளி வெளியேறினார்.")
-        await message.reply_text("❌ **ʏᴏᴜ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ ꜰʀᴏᴍ ᴀʟʟ ᴄʜᴀᴛꜱ.**\nஎல்லா அரட்டைகளும் முடிந்தது. புதிய பங்காளிக்கு /search அனுப்பவும்.")
+        await end_all_chats(client, user_id, partner_note="👋 **ʏᴏᴜʀ ᴘᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ!**\nஉங்கள் பங்காளி தொடர்பை துண்டித்துக்கொண்டார் ✂️\nUse /search — புதிய பங்காளிக்கு /search")
+        await message.reply_text("✅ **ʏᴏᴜ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ ꜰʀᴏᴍ ᴀʟʟ ᴄʜᴀᴛꜱ!**\nஎல்லா அரட்டைகளும் முடிந்தது 🏁\nபுதிய பங்காளிக்கு /search")
     else:
         waiting_users.discard(user_id)
         clear_partners(user_id)
         await db.update_status(user_id, "idle")
-        await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴛᴏ ᴀɴʏᴏɴᴇ.**\nநீங்கள் இன்னும் இணைக்கப்படவில்லை.")
+        await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴛᴏ ᴀɴʏᴏɴᴇ!**\nநீங்கள் இன்னும் இணைக்கப்படவில்லை 🤷‍♂️\nபங்காளியை தேட /search")
 
 # ----------------- Relay Messages & Media -----------------
 
@@ -659,9 +663,9 @@ async def relay_all(client: Client, message: Message):
 
     if not partner_ids:
         await message.reply_text(
-            "⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴᴇʀ.**\n"
-            "நீங்கள் இன்னும் இணைக்கப்படவில்லை\n"
-            "பங்காளியை தேட /search அனுப்பவும்"
+            "⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴᴇʀ!**\n"
+            "நீங்கள் இன்னும் இணைக்கப்படவில்லை 🤷\n"
+            "பங்காளியை தேட /search"
         )
         return
 
@@ -716,17 +720,17 @@ async def relay_all(client: Client, message: Message):
     for pid in dead_partners:
         await disconnect_partner(
             client, user_id, pid,
-            partner_note="❌ **ᴄᴏɴɴᴇᴄᴛɪᴏɴ ʟᴏꜱᴛ.**\nUse /search for a new partner"
+            partner_note="⚠️ **ᴄᴏɴɴᴇᴄᴛɪᴏɴ ʟᴏꜱᴛ!**\nதொடர்பு துண்டிக்கப்பட்டது 📵\nUse /search — புதிய பங்காளிக்கு /search"
         )
 
     if dead_partners:
         remaining = len(get_partners(user_id))
         try:
             if remaining == 0:
-                await client.send_message(user_id, "❌ **ʏᴏᴜʀ ᴍᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ.**\nUse /search for a new partner")
+                await client.send_message(user_id, "❌ **ʏᴏᴜʀ ᴘᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ!**\nஉங்கள் பங்காளி வெளியேறினார் 👋\nUse /search — புதிய பங்காளிக்கு /search")
                 await db.update_status(user_id, "idle")
             else:
-                await client.send_message(user_id, f"❌ **ᴏɴᴇ ᴘᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ. {remaining} ᴘᴀʀᴛɴᴇʀ(ꜱ) ꜱᴛɪʟʟ ᴄʜᴀᴛᴛɪɴɢ.**")
+                await client.send_message(user_id, f"⚠️ **ᴏɴᴇ ᴘᴀʀᴛɴᴇʀ ᴅɪꜱᴄᴏɴɴᴇᴄᴛᴇᴅ!**\nஒரு பங்காளி வெளியேறினார் 👋\n✅ {remaining} ழᴘᴀʀᴛɴᴇʀ(ꜱ) இன்னும் அரட்டையில் இருக்கிறார்கள்")
         except Exception as e:
             print(f"[relay_all] Could not notify user about dropped partner: {e}")
 

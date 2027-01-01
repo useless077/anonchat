@@ -496,20 +496,50 @@ async def process_gif(client, message):
 # ---------------- TELEGRAM ANIMATION (MP4) ----------------
 
 def _probe_size(path):
-    """Read the input video dimensions from FFmpeg's banner output."""
-    ffmpeg_binary = imageio_ffmpeg.get_ffmpeg_exe()
-    result = subprocess.run(
-        [ffmpeg_binary, "-hide_banner", "-i", str(path)],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False
-    )
-    for line in result.stderr.splitlines():
-        # look for e.g. "1920x1080" in the stream description
-        if "Video:" in line:
-            for token in line.split():
-                if "x" in token and token.replace("x", "").strip("0123456789") == "":
-                    w, _, h = token.partition("x")
-                    if w.strip().isdigit() and h.strip().isdigit():
-                        return int(w), int(h)
+    """Read the input video dimensions. Tries ffprobe (json, exact),
+    falls back to parsing the FFmpeg banner output."""
+    import json as _json
+    import shutil as _shutil
+
+    # 1) ffprobe — reliable and available in the runtime image
+    ffprobe = _shutil.which("ffprobe")
+    if ffprobe:
+        try:
+            result = subprocess.run(
+                [ffprobe, "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=width,height",
+                 "-of", "json", str(path)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, check=False, timeout=30
+            )
+            info = _json.loads(result.stdout or "{}")
+            streams = info.get("streams") or []
+            if streams:
+                w = streams[0].get("width")
+                h = streams[0].get("height")
+                if w and h:
+                    return int(w), int(h)
+        except Exception:
+            pass
+
+    # 2) fallback: parse the ffmpeg banner (tokens like 1920x1080,)
+    try:
+        ffmpeg_binary = imageio_ffmpeg.get_ffmpeg_exe()
+        result = subprocess.run(
+            [ffmpeg_binary, "-hide_banner", "-i", str(path)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False
+        )
+        for line in result.stderr.splitlines():
+            if "Video:" in line:
+                for token in line.replace(",", " ").split():
+                    token = token.strip("(),")
+                    if "x" in token:
+                        w, _, h = token.partition("x")
+                        if w.strip().isdigit() and h.strip().isdigit():
+                            return int(w), int(h)
+    except Exception:
+        pass
+
     return None, None
 
 
