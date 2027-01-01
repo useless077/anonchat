@@ -27,8 +27,8 @@ WATERMARK_FONT_SIZE = 28
 
 # Sizing: photos get a compact badge; animations/GIFs are small in
 # Telegram previews, so their badge shrinks further to stay subtle.
-PHOTO_WATERMARK_SCALE = 0.45
-GIF_WATERMARK_SCALE = 0.35
+PHOTO_WATERMARK_SCALE = 1.0
+GIF_WATERMARK_SCALE = 0.3
 
 GIF_MAX_FRAMES = 500
 ALBUM_WAIT = 2.0
@@ -87,9 +87,12 @@ def _draw_badge(overlay, width, height, scale=1.0):
     transparent overlay of size (width, height), same style everywhere."""
     draw = ImageDraw.Draw(overlay, "RGBA")
 
-    font = _font(
-        max(12, int(min(WATERMARK_FONT_SIZE, width // 18) * scale))
-    )
+    # Font sized to the frame width so the badge scales WITH the image:
+    # big camera photos get a clearly readable badge, small GIFs a subtle
+    # one. Absolute cap keeps it from ever becoming huge.
+    # Min 16px floor avoids tiny badges on 250px GIFs
+    font_px = max(11, int((width / 78) * scale))
+    font = _font(min(36, font_px))
 
     box = draw.textbbox(
         (0, 0),
@@ -101,9 +104,9 @@ def _draw_badge(overlay, width, height, scale=1.0):
     text_w = box[2] - box[0]
     text_h = box[3] - box[1]
 
-    icon = int(max(24, min(48, height // 12, width // 12)) * scale)
-    gap = max(4, int(icon * 0.22))
-    pad = max(5, int(icon * 0.28))
+    icon = int(max(14, min(36, height // 16, width // 16)) * scale)
+    gap = max(3, int(icon * 0.22))
+    pad = max(3, int(icon * 0.28))
 
     total_w = pad * 2 + icon + gap + text_w
     total_h = max(icon, text_h) + pad * 2
