@@ -2,6 +2,8 @@
 import asyncio
 import tempfile
 import subprocess
+
+import imageio_ffmpeg
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageSequence
@@ -508,8 +510,11 @@ async def process_gif(client, message):
 
 def watermark_animation_video(src, dst):
     """Telegram commonly stores GIF-style animations as MP4 documents."""
+    # Use the FFmpeg binary bundled by imageio-ffmpeg; buildpack deployments
+    # may not include OS-level apt packages.
+    ffmpeg_binary = imageio_ffmpeg.get_ffmpeg_exe()
     command = [
-        "ffmpeg", "-y", "-i", str(src),
+        ffmpeg_binary, "-y", "-i", str(src),
         "-vf",
         "drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
         "text='@xTamilGroup':fontcolor=white@0.35:fontsize=28:"
