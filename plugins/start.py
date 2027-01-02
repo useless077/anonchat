@@ -75,63 +75,40 @@ async def _send_requested_gif(client, message, arg):
 
 
 async def _send_requested_sticker_pack(client, message, arg):
-    """Deliver every sticker in a cloned pack through the bot deep link."""
+    """Send the user a clean sticker-pack link instead of flooding the DM."""
     pack_name = arg.split("sticker_", 1)[1] if "sticker_" in arg else ""
     if not pack_name:
         await message.reply_text("⚠️ Invalid sticker link.")
         return
 
     try:
-        # Pyrofork's high-level get_sticker_set() exposes pack metadata,
-        # not the sticker documents. Fetch the raw set and parse its documents.
-        raw_set = await client.invoke(
-            raw.functions.messages.GetStickerSet(
-                stickerset=raw.types.InputStickerSetShortName(short_name=pack_name),
-                hash=0
-            )
+        # Verify that the Telegram sticker pack still exists before sharing it.
+        await client.get_sticker_set(pack_name)
+        sticker_url = f"https://t.me/addstickers/{pack_name}"
+        text = (
+            "🎁 <b>Your sticker pack is ready!</b>\n\n"
+            "Dear user, here is your personal sticker-pack link. ✨\n\n"
+            f"🔗 <b><a href=\"{sticker_url}\">OPEN YOUR STICKER PACK</a></b>\n\n"
+            "📌 <b>Keep this link safe</b> or add the stickers to your Telegram collection now.\n"
+            "⏳ This message will be automatically removed in <b>10 minutes</b>, "
+            "so save the link before it disappears.\n\n"
+            "💬 Thanks for being with us!"
         )
-        documents = list(getattr(raw_set, "documents", []) or [])
-        stickers = []
-        for document in documents:
-            attributes = {
-                type(attribute): attribute
-                for attribute in (getattr(document, "attributes", []) or [])
-            }
-            sticker = await Sticker._parse(client, document, attributes)
-            stickers.append(sticker)
-
-        if not stickers:
-            await message.reply_text("⚠️ This sticker pack is empty or unavailable.")
-            return
-
-        sent_ids = []
-        for index, sticker in enumerate(stickers):
-            while True:
-                try:
-                    sent = await client.send_sticker(
-                        chat_id=message.chat.id,
-                        sticker=sticker.file_id,
-                        reply_markup=(
-                            CHAT_GROUP_BUTTON
-                            if index == len(stickers) - 1
-                            else None
-                        )
-                    )
-                    sent_ids.append(sent.id)
-                    break
-                except FloodWait as e:
-                    await asyncio.sleep(max(1, int(getattr(e, "value", 1)) + 1))
-            await asyncio.sleep(0.25)
-
+        sent = await message.reply_text(
+            text,
+            parse_mode=enums.ParseMode.HTML,
+            disable_web_page_preview=True,
+            reply_markup=CHAT_GROUP_BUTTON
+        )
         asyncio.create_task(
             schedule_deletion(
-                client, message.chat.id, sent_ids,
+                client, message.chat.id, [sent.id],
                 delay=config.GIF_USER_TTL
             )
         )
-        print(f"[STICKER] Delivered pack {pack_name}: {len(stickers)} stickers to {message.from_user.id}")
+        print(f"[STICKER] Sent pack link {pack_name} to {message.from_user.id}")
     except Exception as e:
-        print(f"[STICKER] delivery failed for {pack_name}: {type(e).__name__}: {e}")
+        print(f"[STICKER] link delivery failed for {pack_name}: {type(e).__name__}: {e}")
         await message.reply_text("⚠️ This sticker pack is no longer available.")
 
 
