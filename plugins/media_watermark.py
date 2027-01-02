@@ -29,13 +29,14 @@ WATERMARK_TEXT = "@XtamilChat"
 WATERMARK_OPACITY = 128  # 50%
 WATERMARK_MARGIN = 18
 # Badge sits a bit higher so it never covers the bottom edge of photos
-WATERMARK_BOTTOM_OFFSET = 96
+WATERMARK_BOTTOM_OFFSET = 150
 WATERMARK_FONT_SIZE = 28
 
-# Sizing: photos get a compact badge; animations/GIFs are small in
-# Telegram previews, so their badge shrinks further to stay subtle.
-PHOTO_WATERMARK_SCALE = 1.0
-GIF_WATERMARK_SCALE = 0.3
+# Separate watermark sizes for portrait and landscape media.
+# Landscape gets a little more scale so the badge stays readable on wide frames.
+PHOTO_PORTRAIT_SCALE = 1.25
+PHOTO_LANDSCAPE_SCALE = 1.5
+GIF_WATERMARK_SCALE = 0.7
 
 GIF_MAX_FRAMES = 500
 ALBUM_WAIT = 2.0
@@ -136,6 +137,7 @@ async def safe_delete(client, chat_id, message_ids):
 
 def _font(size):
     candidates = (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
     )
@@ -152,103 +154,140 @@ def _font(size):
 
 # ---------------- WATERMARK ----------------
 
-def _draw_badge(overlay, width, height, scale=1.0):
-    """Draw the watermark badge (bg + Telegram plane + text) onto a
-    transparent overlay of size (width, height), same style everywhere."""
+def _draw_badge(overlay, width, height, scale=1.0, min_font_size=12, font_scale=1.0, icon_scale=1.0):
+    """Draw a transparent, centered Telegram watermark matching the approved reference."""
     draw = ImageDraw.Draw(overlay, "RGBA")
 
-    # Font sized to the frame width so the badge scales WITH the image:
-    # big camera photos get a clearly readable badge, small GIFs a subtle
-    # one. Absolute cap keeps it from ever becoming huge.
-    # Min 16px floor avoids tiny badges on 250px GIFs
-    font_px = max(11, int((width / 78) * scale))
-    font = _font(min(36, font_px))
+    # Keep the lettering modest; size scales independently for portrait/landscape.
+    font_px = max(min_font_size, min(38, int((width / 72) * scale * font_scale)))
+    font = _font(font_px)
+    stroke = max(1, int(font_px * 0.075))
 
-    box = draw.textbbox(
-        (0, 0),
-        WATERMARK_TEXT,
-        font=font,
-        stroke_width=1
-    )
+    at_text = "@"
+    name_text = "XtamilChat"
+    at_box = draw.textbbox((0, 0), at_text, font=font, stroke_width=stroke)
+    name_box = draw.textbbox((0, 0), name_text, font=font, stroke_width=stroke)
+    at_w, at_h = at_box[2] - at_box[0], at_box[3] - at_box[1]
+    name_w, name_h = name_box[2] - name_box[0], name_box[3] - name_box[1]
 
-    text_w = box[2] - box[0]
-    text_h = box[3] - box[1]
-
-    icon = int(max(14, min(36, height // 16, width // 16)) * scale)
-    gap = max(3, int(icon * 0.22))
-    pad = max(3, int(icon * 0.28))
-
+    icon = int(max(16, min(48, height // 16, width // 16)) * scale * icon_scale)
+    gap = max(4, int(icon * 0.22))
+    text_gap = max(1, int(font_px * 0.04))
+    text_w = at_w + text_gap + name_w
+    text_h = max(at_h, name_h)
+    underline_h = max(5, int(font_px * 0.20))
+    content_h = max(icon, text_h + underline_h)
+    pad = max(2, int(icon * 0.10))
     total_w = pad * 2 + icon + gap + text_w
-    total_h = max(icon, text_h) + pad * 2
+    total_h = content_h + pad * 2
 
     if total_w > width - WATERMARK_MARGIN * 2:
-        scale = (width - WATERMARK_MARGIN * 2) / total_w
-        font = _font(max(10, int(font.size * scale)))
-        box = draw.textbbox((0, 0), WATERMARK_TEXT, font=font, stroke_width=1)
-        text_w = box[2] - box[0]
-        text_h = box[3] - box[1]
-        icon = max(20, int(icon * scale))
-        gap = max(4, int(gap * scale))
-        pad = max(4, int(pad * scale))
+        shrink = (width - WATERMARK_MARGIN * 2) / total_w
+        font = _font(max(10, int(font.size * shrink)))
+        stroke = max(1, int(font.size * 0.075))
+        at_box = draw.textbbox((0, 0), at_text, font=font, stroke_width=stroke)
+        name_box = draw.textbbox((0, 0), name_text, font=font, stroke_width=stroke)
+        at_w, at_h = at_box[2] - at_box[0], at_box[3] - at_box[1]
+        name_w, name_h = name_box[2] - name_box[0], name_box[3] - name_box[1]
+        icon = max(16, int(icon * shrink))
+        gap = max(3, int(gap * shrink))
+        text_gap = max(1, int(text_gap * shrink))
+        underline_h = max(4, int(font.size * 0.20))
+        content_h = max(icon, max(at_h, name_h) + underline_h)
+        pad = max(2, int(pad * shrink))
+        text_w = at_w + text_gap + name_w
         total_w = pad * 2 + icon + gap + text_w
-        total_h = max(icon, text_h) + pad * 2
+        total_h = content_h + pad * 2
 
-    x = max(WATERMARK_MARGIN, width - WATERMARK_MARGIN - total_w)
-    y = max(WATERMARK_MARGIN, height - WATERMARK_BOTTOM_OFFSET - total_h)
+    x = max(WATERMARK_MARGIN, (width - total_w) // 2)
+    # Position is proportional to frame height, matching the lower-center reference.
+    bottom_offset = max(24, int(height * 0.085))
+    y = max(WATERMARK_MARGIN, height - bottom_offset - total_h)
 
-    # Background
-    draw.rounded_rectangle(
-        (x, y, x + total_w, y + total_h),
-        radius=max(7, pad),
-        fill=(0, 0, 0, 150)
-    )
-
-    # Telegram-style icon
+    # Telegram icon: no enclosing black badge/background.
     cx = x + pad + icon / 2
-    cy = y + pad + icon / 2
+    cy = y + pad + content_h / 2
     r = icon / 2
-
-    draw.ellipse(
-        (cx-r, cy-r, cx+r, cy+r),
-        fill=(34, 158, 221, 235)
-    )
-
+    draw.ellipse((cx-r, cy-r, cx+r, cy+r), fill=(34, 158, 221, 235))
+    # Crisp Telegram-style paper plane: main silhouette plus folded wing cut.
     draw.polygon(
         [
-            (cx - 0.42 * r, cy - 0.08 * r),
-            (cx + 0.46 * r, cy - 0.30 * r),
-            (cx + 0.05 * r, cy + 0.38 * r),
+            (cx - 0.62 * r, cy - 0.08 * r),
+            (cx + 0.66 * r, cy - 0.52 * r),
+            (cx + 0.29 * r, cy + 0.62 * r),
+            (cx + 0.02 * r, cy + 0.22 * r),
+            (cx - 0.22 * r, cy + 0.40 * r),
+            (cx - 0.16 * r, cy + 0.10 * r),
         ],
         fill=(255, 255, 255, 255)
     )
-
-    # Text
-    text_x = x + pad + icon + gap
-    text_y = y + (total_h - text_h) // 2 - box[1]
-
-    draw.text(
-        (text_x, text_y),
-        WATERMARK_TEXT,
-        font=font,
-        fill=(255, 255, 255, WATERMARK_OPACITY),
-        stroke_width=1,
-        stroke_fill=(0, 0, 0, WATERMARK_OPACITY)
+    draw.polygon(
+        [
+            (cx - 0.16 * r, cy + 0.10 * r),
+            (cx + 0.66 * r, cy - 0.52 * r),
+            (cx + 0.02 * r, cy + 0.22 * r),
+        ],
+        fill=(34, 158, 221, 255)
+    )
+    draw.polygon(
+        [
+            (cx + 0.02 * r, cy + 0.22 * r),
+            (cx + 0.29 * r, cy + 0.62 * r),
+            (cx + 0.22 * r, cy + 0.02 * r),
+        ],
+        fill=(220, 245, 255, 255)
     )
 
+    text_x = x + pad + icon + gap
+    text_y = y + pad + (content_h - max(at_h, name_h) - underline_h) // 2
+    outline = (0, 0, 0, WATERMARK_OPACITY)
+    text_alpha = WATERMARK_OPACITY
 
-def _watermark(image, scale=1.0):
+    # Yellow @ followed by white channel name, both with a dark outline for contrast.
+    draw.text(
+        (text_x, text_y - at_box[1]),
+        at_text,
+        font=font,
+        fill=(255, 220, 0, text_alpha),
+        stroke_width=stroke,
+        stroke_fill=outline
+    )
+    name_x = text_x + at_w + text_gap
+    draw.text(
+        (name_x, text_y - name_box[1]),
+        name_text,
+        font=font,
+        fill=(255, 255, 255, text_alpha),
+        stroke_width=stroke,
+        stroke_fill=outline
+    )
+
+    # Red curved underline under the name, as in the reference image.
+    underline_y = text_y + max(at_h, name_h) + max(2, int(font.size * 0.08))
+    points = [
+        (name_x, underline_y + underline_h * 0.45),
+        (name_x + name_w * 0.28, underline_y + underline_h * 0.95),
+        (name_x + name_w * 0.62, underline_y + underline_h * 0.65),
+        (name_x + name_w, underline_y + underline_h * 0.30),
+    ]
+    draw.line(points, fill=(0, 0, 0, text_alpha), width=max(3, int(font.size * 0.20)), joint="curve")
+    draw.line(points, fill=(235, 35, 55, text_alpha), width=max(2, int(font.size * 0.12)), joint="curve")
+
+
+def _watermark(image, scale=1.0, icon_scale=1.0, min_font_size=12, font_scale=1.0):
     """Full-image watermark: badge drawn on a transparent overlay and
     alpha-composited (proper opacity on photos and GIF files)."""
     base = image.convert("RGB")
     overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    _draw_badge(overlay, base.size[0], base.size[1], scale=scale)
+    _draw_badge(overlay, base.size[0], base.size[1], scale=scale, icon_scale=icon_scale, min_font_size=min_font_size, font_scale=font_scale)
     return Image.alpha_composite(base.convert("RGBA"), overlay).convert("RGB")
 
 
-def badge_png(width, height, path, scale=1.0):
+def badge_png(width, height, path, scale=1.0, min_font_size=12, font_scale=1.0, icon_scale=1.0):
     """Standalone transparent badge image (for FFmpeg overlay on videos)."""
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    _draw_badge(overlay, width, height, scale=scale)
+    _draw_badge(overlay, width, height, scale=scale,
+                min_font_size=min_font_size, font_scale=font_scale, icon_scale=icon_scale)
     overlay.save(path, "PNG")
 
 
@@ -257,7 +296,13 @@ def badge_png(width, height, path, scale=1.0):
 def watermark_photo(src, dst):
     with Image.open(src) as im:
 
-        result = _watermark(im.convert("RGB"), scale=PHOTO_WATERMARK_SCALE)
+        width, height = im.size
+        scale = (
+            PHOTO_LANDSCAPE_SCALE
+            if width >= height
+            else PHOTO_PORTRAIT_SCALE
+        )
+        result = _watermark(im.convert("RGB"), scale=scale)
 
         result.convert("RGB").save(
             dst,
@@ -292,7 +337,10 @@ def watermark_gif(src, dst):
             frames.append(
                 _watermark(
                     frame.convert("RGBA"),
-                    scale=GIF_WATERMARK_SCALE
+                    scale=GIF_WATERMARK_SCALE,
+                    min_font_size=10,
+                    font_scale=0.67,
+                    icon_scale=0.78
                 ).convert("RGB")
             )
 
@@ -638,7 +686,17 @@ def watermark_animation_video(src, dst):
     scaled_h = max(2, 2 * round(height * scaled_w / width / 2))
 
     badge_path = str(dst) + ".badge.png"
-    badge_png(scaled_w, scaled_h, badge_path, scale=1.0)
+    badge_scale = (
+        PHOTO_LANDSCAPE_SCALE
+        if scaled_w >= scaled_h
+        else PHOTO_PORTRAIT_SCALE
+    )
+    # Keep the icon size, but make animation lettering smaller (about 10px
+    # at the usual 720px processing width). Photo sizing remains untouched.
+    badge_png(
+        scaled_w, scaled_h, badge_path,
+        scale=badge_scale, min_font_size=10, font_scale=0.67, icon_scale=0.78
+    )
 
     command = [
         ffmpeg_binary, "-y", "-i", str(src), "-i", badge_path,
