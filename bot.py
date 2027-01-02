@@ -6,7 +6,7 @@ from aiohttp import web
 from config import API_ID, API_HASH, BOT_TOKEN, PORT, MONGO_URI, MONGO_DB_NAME, LOG_CHANNEL
 from database.users import Database
 from plugins.web_support import web_server
-from utils import check_idle_chats, safe_reply
+from utils import check_idle_chats, safe_reply, restore_sessions_from_db
 
 # ✅ IMPORTS FOR AUTO FORWARDER
 from plugins.ai import load_ai_state, start_greeting_task
@@ -63,6 +63,9 @@ class Bot(Client):
             await load_ai_state()
             await load_autodelete_state(self.database)
             await load_spamguard_state()
+
+            # --- Restore active 1:1 chats from the DB (restart-safe) ---
+            await restore_sessions_from_db()
             
             # --- Start AI Greeting ---
             logging.info("Starting AI greeting scheduler...")

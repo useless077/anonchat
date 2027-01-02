@@ -28,6 +28,7 @@ from utils import (
     SEARCH_STICKER_ID,
     POLICY_STICKER_ID,
     search_stickers,
+    search_messages,
 )
 from database.users import db
 
@@ -65,9 +66,10 @@ PERSONAL_INFO_PATTERNS = [
 ]
 
 PERSONAL_INFO_WARNING = (
-    "⚠️ **Dear user, as per my guideline I will not forward this to your partner, "
-    "so don't share your personal information. If you want to chat in a public "
-    "group, please use @XtamilChat... Thanks for your understanding....**"
+    "⚠️ **ᴅᴇᴀʀ ᴜꜱᴇʀ, ᴅᴏɴ'ᴛ ꜱʜᴀʀᴇ ᴛʜᴇ ᴘᴇʀꜱᴏɴᴀʟ ɪɴꜰᴏʀᴍᴀᴛɪᴏɴ ᴛᴏ ᴀɴʏᴏɴᴇ!**\n\n"
+    "🔒 As per my policy I will not forward this to your partner.\n\n"
+    "💬 If you need public chat, use our chat group — @XtamilChat\n\n"
+    "🙏 Thanks for your understanding!"
 )
 
 def is_personal_info(text: str) -> bool:
@@ -320,7 +322,27 @@ async def profile_steps(client, message):
         profile_states.pop(user_id, None)
         profile_data.pop(user_id, None)
         profile_timeouts.pop(user_id, None)
-        
+
+        # --- Log the completed profile to LOG_USERS ---
+        try:
+            first_name = message.from_user.first_name or "User"
+            username = f"@{message.from_user.username}" if message.from_user.username else "No Username"
+            gender_emoji = {"male": "👨", "female": "👩", "shemale": "🏳‍⚧️"}.get(profile.get("gender", ""), "👤")
+            profile_log = (
+                f"📝 **Profile Completed**\n\n"
+                f"👤 <a href='tg://user?id={user_id}'>{first_name}</a> ({username})\n"
+                f"🆔 <code>{user_id}</code>\n\n"
+                f"📛 **Name:** {profile.get('name', '')}\n"
+                f"🎂 **Age:** {profile.get('age', '')}\n"
+                f"{gender_emoji} **Gender:** {profile.get('gender', '')}\n"
+                f"📍 **Location:** {profile.get('location', '')}"
+            )
+            await client.send_message(
+                config.LOG_USERS, profile_log, parse_mode=enums.ParseMode.HTML
+            )
+        except Exception as e:
+            print(f"[PROFILE LOG] Failed: {e}")
+
         await message.reply_text("🎉 **ᴘʀᴏꜰɪʟᴇ ᴜᴘᴅᴀᴛᴇᴅ ꜱᴜᴄᴄᴇꜱꜰꜟʟʏ!**")
     
     return
@@ -372,10 +394,17 @@ async def start_search(client: Client, user_id: int, message: Message = None):
     async with waiting_lock:
         current_partners = get_partners(user_id)
         if len(current_partners) >= config.MAX_PARTNERS:
-            await _search_reply(client, user_id, message,
-                f"⚠️ **ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴄʜᴀᴛᴛɪɴɢ ᴡɪᴛʜ ᴛʜᴇ ᴍᴀxɪᴍᴜᴍ ᴏꜰ {config.MAX_PARTNERS} ᴘᴀʀᴛɴᴇʀꜱ!**\n\n"
-                f"அதிகபட்ச {config.MAX_PARTNERS} ஜோடிகளுடன் ஏற்கனவே அரட்டையில் இருக்கிறீர்கள் 😅\n\n"
-                "Use /end to leave first")
+            if config.MAX_PARTNERS == 1:
+                await _search_reply(client, user_id, message,
+                    "⚠️ **ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ɪɴ ᴀ ᴄʜᴀᴛ!**\n\n"
+                    "நீங்கள் ஏற்கனவே ஒரு அரட்டையில் இருக்கிறீர்கள் 💬\n\n"
+                    "Use /end or /next to close the current chat\n"
+                    "தற்போதைய அரட்டையை முடிக்க /end அல்லது /next பயன்படுத்துங்கள்")
+            else:
+                await _search_reply(client, user_id, message,
+                    f"⚠️ **ʏᴏᴜ ᴀʀᴇ ᴀʟʀᴇᴀᴅʏ ᴄʜᴀᴛᴛɪɴɢ ᴡɪᴛʜ ᴛʜᴇ ᴍᴀxɪᴍᴜᴍ ᴏꜰ {config.MAX_PARTNERS} ᴘᴀʀᴛɴᴇʀꜱ!**\n\n"
+                    f"அதிகபட்ச {config.MAX_PARTNERS} ஜோடிகளுடன் ஏற்கனவே அரட்டையில் இருக்கிறீர்கள் 😅\n\n"
+                    "Use /end to leave first")
             return
         if user_id in waiting_users:
             await _search_reply(client, user_id, message,
@@ -398,20 +427,50 @@ async def start_search(client: Client, user_id: int, message: Message = None):
         else:
             search_msg = await _search_reply(client, user_id, message, "🔍 **ꜱᴇᴀʀᴄʜɪɴɢ ꜰᴏʀ ᴀ ᴘᴀʀᴛɴᴇʀ...**\nஜோடியை தேடுகிறோம்... 🔎")
 
+        if search_msg:
+            search_messages[user_id] = search_msg.id
+
         # Start the timeout task
         asyncio.create_task(check_partner_wait(client, user_id, search_msg))
         asyncio.create_task(send_search_progress(client, user_id, search_msg))
 
         if len(waiting_users) > 1:
-            user1_id = waiting_users.pop()
-            user2_id = waiting_users.pop()
+            # STRICT 1-to-1 pairing: pop two CLEAN waiters — a waiter that
+            # somehow already has a partner (stale state) is dropped so a
+            # user can never end up connected to two people at once.
+            def _pop_clean_user():
+                while waiting_users:
+                    uid = waiting_users.pop()
+                    if not get_partners(uid):
+                        return uid
+                    print(f"[SEARCH] Dropped stale waiter {uid} (already has partners)")
+                return None
+
+            user1_id = _pop_clean_user()
+            user2_id = _pop_clean_user()
+            if not (user1_id and user2_id):
+                # Not enough clean waiters — put the one we got back
+                for uid in (user1_id, user2_id):
+                    if uid:
+                        waiting_users.add(uid)
+                return
 
             try:
-                # Delete the searching message
-                try:
-                    await search_msg.delete()
-                except Exception:
-                    pass
+                # Delete the "searching..." message + sticker of BOTH users —
+                # neither should keep a stale countdown in their chat
+                for uid in (user1_id, user2_id):
+                    mid = search_messages.pop(uid, None)
+                    if mid:
+                        try:
+                            await client.delete_messages(uid, [mid])
+                        except Exception:
+                            pass
+                    sid = search_stickers.pop(uid, None)
+                    if sid:
+                        try:
+                            await client.delete_messages(uid, [sid])
+                        except Exception:
+                            pass
 
                 set_partner(user1_id, user2_id)
                 # The DB partner_id field only mirrors single-partner chats
@@ -427,15 +486,6 @@ async def start_search(client: Client, user_id: int, message: Message = None):
 
                 user_objects = await client.get_users([user1_id, user2_id])
                 user1_obj, user2_obj = user_objects[0], user_objects[1]
-
-                # Remove the "searching" stickers now that both users are paired
-                for uid in (user1_id, user2_id):
-                    sid = search_stickers.pop(uid, None)
-                    if sid:
-                        try:
-                            await client.delete_messages(uid, [sid])
-                        except Exception:
-                            pass
 
                 # Connection sticker: removed the moment the chat ends
                 # (see disconnect_partner / end_all_chats) + 1-hour fallback.
@@ -651,185 +701,131 @@ async def end_chat(client: Client, message: Message):
 # chat's profile picture. Works for admins, bot-admins and anonymous admins
 # (sender arrives as the group itself). The bot needs no admin rights of
 # its own — the PHOTO change API only needs the bot to be in the chat.
-@Client.on_message(filters.channel & filters.reply & filters.command("cpic"))
-async def cpic_set_photo(client, message):
-    # Channel posts (and anonymous-admin replies) arrive via filters.channel
+# ----------------- /cpic & gpic — Set Channel/Group Photo -----------------
+# Reply "/cpic" to any photo:
+#   • in a CHANNEL  → sets that channel's picture
+#   • in a GROUP that is a linked DISCUSSION group → sets the linked
+#     CHANNEL's picture (channel admins can only comment there)
+#   • in a normal group → sets that group's picture
+# Works for admins, anonymous admins and posts sent as the channel itself.
+# Uses the photo file_id directly — no download/upload round-trip.
+
+async def _resolve_photo_target(client, message):
+    """Return (target_chat_id, target_title, is_linked_discussion)."""
+    chat_id = message.chat.id
+
+    # A linked discussion group: full info carries the linked channel id
+    try:
+        from pyrogram import raw
+        peer = await client.resolve_peer(chat_id)
+        full = await client.invoke(raw.functions.channels.GetFullChannel(channel=peer))
+        linked_id = getattr(full.full_chat, "linked_chat_id", None)
+        if linked_id:
+            linked_peer = await client.resolve_peer(int(linked_id))
+            linked_chat = await client.get_chat(int(linked_id))
+            return int(linked_id), (linked_chat.title or "the channel"), True
+    except Exception as e:
+        print(f"[CPIC] Linked-channel resolve failed for {chat_id}: {e}")
+
+    # Channel itself, or a normal group
+    title = message.chat.title or "this chat"
+    return chat_id, title, False
+
+
+async def _sender_can_manage_chat(client, message, target_chat_id) -> bool:
+    """Admin permission for the person invoking the command, checked against
+    the TARGET chat (channel or group)."""
+    # Global bot admins
+    if message.from_user and message.from_user.id in config.ADMIN_IDS:
+        return True
+    # Anonymous admin: post sent as the chat itself
+    if message.sender_chat and message.sender_chat.id == message.chat.id:
+        return True
+    # Post sent AS the target channel (e.g. channel commenting in its
+    # discussion group)
+    if message.sender_chat and message.sender_chat.id == target_chat_id:
+        return True
+    # Regular admin of the target chat
+    if message.from_user:
+        try:
+            member = await client.get_chat_member(target_chat_id, message.from_user.id)
+            return member.status in (
+                enums.ChatMemberStatus.ADMINISTRATOR,
+                enums.ChatMemberStatus.OWNER,
+            )
+        except Exception:
+            return False
+    return False
+
+
+async def _bot_can_change_photo(client, target_chat_id) -> bool:
+    """Does the BOT have admin rights with can_change_info in the target?"""
+    try:
+        me = await client.get_me()
+        member = await client.get_chat_member(target_chat_id, me.id)
+        return (
+            member.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
+            and bool(getattr(member.privileges, "can_change_info", False))
+        )
+    except Exception as e:
+        print(f"[CPIC] Bot permission check failed for {target_chat_id}: {e}")
+        return False
+
+
+async def _set_photo_from_reply(client, message, command_name):
     replied = message.reply_to_message
     if not replied or not replied.photo:
         await _reply_or_send(client, message.chat.id,
-            "⚠️ **Reply to a photo with /cpic to set it as the chat picture.**", message)
+            f"⚠️ **Reply to a photo with {command_name} to set it as the chat picture.**", message)
         return
 
-    chat_id = message.chat.id
+    target_chat_id, target_title, is_linked = await _resolve_photo_target(client, message)
 
-    # Permission: admin / owner / anonymous admin / global bot admin
-    allowed = False
-    if message.from_user and message.from_user.id in config.ADMIN_IDS:
-        allowed = True
-    elif message.sender_chat and message.sender_chat.id == chat_id:
-        allowed = True  # anonymous group admin
-    elif message.from_user:
-        try:
-            member = await client.get_chat_member(chat_id, message.from_user.id)
-            allowed = member.status in (
-                enums.ChatMemberStatus.ADMINISTRATOR,
-                enums.ChatMemberStatus.OWNER,
-            )
-        except Exception:
-            allowed = False
-
-    if not allowed:
-        await _reply_or_send(client, chat_id,
-            "❌ **Only chat admins can use /cpic.**", message)
+    if not await _sender_can_manage_chat(client, message, target_chat_id):
+        await _reply_or_send(client, message.chat.id,
+            "❌ **Only admins can use this command.**", message)
         return
 
-    # Bot must be able to change the photo — it needs admin rights itself,
-    # so check its own privileges first and tell the user what is missing.
+    if not await _bot_can_change_photo(client, target_chat_id):
+        await _reply_or_send(client, message.chat.id,
+            f"⚠️ **I need to be an ADMIN in {target_title} with the 'Change Chat Info' permission.**\n"
+            f"⚠️ எனக்கு **Admin + Change Chat Info** அனுமதி வேண்டும்", message)
+        return
+
     try:
-        me = await client.get_me()
-        bot_member = await client.get_chat_member(chat_id, me.id)
-        can_change = (
-            bot_member.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
-            and getattr(bot_member.privileges, "can_change_info", False)
-        )
-    except Exception:
-        can_change = False
-
-    if not can_change:
-        await _reply_or_send(client, chat_id,
-            "⚠️ **I need admin rights with 'Change Chat Info' permission to set the picture.**\n"
-            "⚠️ புகைப்படம் மாற்ற — எனக்கு 'Change Chat Info' admin உரிமை வேண்டும்", message)
-        return
-
-    # Download the replied photo and set it as the chat photo
-    import tempfile, os
-    temp_dir = tempfile.mkdtemp(prefix="cpic_")
-    try:
-        file_path = await client.download_media(
-            replied.photo.file_id,
-            file_name=os.path.join(temp_dir, "photo.jpg")
-        )
-        if not file_path or not os.path.exists(file_path):
-            raise RuntimeError("photo download failed")
-
-        # raw API: set chat photo
-        from pyrogram import raw
-        peer = await client.resolve_peer(chat_id)
-        photo = await client.save_file(file_path)
-        await client.invoke(
-            raw.functions.channels.EditPhoto(
-                channel=peer,
-                photo=raw.types.InputChatUploadedPhoto(
-                    file=photo
-                )
-            )
-        )
-        await _reply_or_send(client, chat_id,
-            "✅ **Chat picture updated!**\n"
-            "✅ அரட்டை புகைப்படம் மாற்றப்பட்டது 📸", message)
+        await client.set_chat_photo(target_chat_id, photo=replied.photo.file_id)
+        where = f"**{target_title}**'s picture" if is_linked else f"**{target_title}**"
+        await _reply_or_send(client, message.chat.id,
+            f"✅ **{where} updated!** 📸", message)
     except Exception as e:
-        print(f"[CPIC] failed: {e}")
-        await _reply_or_send(client, chat_id,
-            f"❌ **Could not update the picture: **`{e}`", message)
-    finally:
-        import shutil
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        print(f"[{command_name.upper()}] failed in {message.chat.id} -> {target_chat_id}: {e}")
+        await _reply_or_send(client, message.chat.id,
+            f"❌ **Could not update the picture:** `{e}`", message)
 
-# ----------------- Gpic — Set GROUP Profile Photo -----------------
-# Reply "gpic" to any photo in a GROUP → that photo becomes the group's
-# profile picture. Works for admins, bot-admins and anonymous admins.
-# (Channel pictures use /cpic; groups use gpic.)
-@Client.on_message(filters.group & filters.reply)
+
+@Client.on_message(
+    (filters.channel | filters.group) & filters.reply & filters.command("cpic")
+)
+async def cpic_set_photo(client, message):
+    await _set_photo_from_reply(client, message, "/cpic")
+
+
+# Reply "gpic" (no slash) or "/gpic" to any photo in a GROUP → sets the
+# group's picture. Same permission rules as /cpic.
+@Client.on_message(
+    (filters.channel | filters.group) & filters.reply & filters.command("gpic")
+)
 async def gpic_set_photo(client, message):
-    replied = message.reply_to_message
-    if not replied or not replied.photo:
-        return
+    await _set_photo_from_reply(client, message, "gpic")
+
+
+@Client.on_message(filters.group & filters.reply)
+async def gpic_plain_text(client, message):
+    """Plain 'gpic' text (without slash) — original behaviour kept."""
     if not message.text or message.text.strip().lower() != "gpic":
         return
+    await _set_photo_from_reply(client, message, "gpic")
 
-    chat_id = message.chat.id
-
-    # Permission: admin / owner / anonymous admin / global bot admin
-    allowed = False
-    if message.from_user and message.from_user.id in config.ADMIN_IDS:
-        allowed = True
-    elif message.sender_chat and message.sender_chat.id == chat_id:
-        allowed = True  # anonymous group admin
-    elif message.from_user:
-        try:
-            member = await client.get_chat_member(chat_id, message.from_user.id)
-            allowed = member.status in (
-                enums.ChatMemberStatus.ADMINISTRATOR,
-                enums.ChatMemberStatus.OWNER,
-            )
-        except Exception:
-            allowed = False
-
-    if not allowed:
-        try:
-            await _reply_or_send(client, chat_id,
-                "❌ **Only group admins can use gpic.**", message)
-        except Exception:
-            pass
-        return
-
-    # Bot needs admin rights with 'Change Chat Info' to set the photo
-    try:
-        me = await client.get_me()
-        bot_member = await client.get_chat_member(chat_id, me.id)
-        can_change = (
-            bot_member.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
-            and getattr(bot_member.privileges, "can_change_info", False)
-        )
-    except Exception:
-        can_change = False
-
-    if not can_change:
-        try:
-            await _reply_or_send(client, chat_id,
-                "⚠️ **I need admin rights with 'Change Chat Info' permission to set the picture.**\n"
-                "⚠️ புகைப்படம் மாற்ற — எனக்கு 'Change Chat Info' admin உரிமை வேண்டும்", message)
-        except Exception:
-            pass
-        return
-
-    import tempfile, os, shutil
-    temp_dir = tempfile.mkdtemp(prefix="gpic_")
-    try:
-        file_path = await client.download_media(
-            replied.photo.file_id,
-            file_name=os.path.join(temp_dir, "photo.jpg")
-        )
-        if not file_path or not os.path.exists(file_path):
-            raise RuntimeError("photo download failed")
-
-        # raw API: set group photo
-        from pyrogram import raw
-        peer = await client.resolve_peer(chat_id)
-        photo = await client.save_file(file_path)
-        await client.invoke(
-            raw.functions.channels.EditPhoto(
-                channel=peer,
-                photo=raw.types.InputChatUploadedPhoto(
-                    file=photo
-                )
-            )
-        )
-        try:
-            await _reply_or_send(client, chat_id,
-                "✅ **Group picture updated!**\n"
-                "✅ குழு புகைப்படம் மாற்றப்பட்டது 📸", message)
-        except Exception:
-            pass
-    except Exception as e:
-        print(f"[GPIC] failed: {e}")
-        try:
-            await _reply_or_send(client, chat_id,
-                f"❌ **Could not update the picture:** `{e}`", message)
-        except Exception:
-            pass
-    finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
 
 # ----------------- Relay Messages & Media -----------------
 

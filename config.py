@@ -87,8 +87,10 @@ GIF_CHANNEL = int(get_env_variable('GIF_CHANNEL', '-1005632666799'))
 GIF_LINKS_PER_MESSAGE = 10          # "Gif N" links per announcement message
 GIF_USER_TTL = 10 * 60              # bot-sent GIF auto-delete: 10 minutes
 
-# Multi-partner chat: max simultaneous partners one user can be connected to
-MAX_PARTNERS = int(get_env_variable('MAX_PARTNERS', '3'))
+# Multi-partner chat: max simultaneous partners one user can be connected to.
+# STRICT 1-to-1 by default: 50 users = 25 pairs, 1000 users = 500 pairs —
+# one user can never be connected to two others at the same time.
+MAX_PARTNERS = int(get_env_variable('MAX_PARTNERS', '1'))
 if MAX_PARTNERS < 1:
     MAX_PARTNERS = 1
 

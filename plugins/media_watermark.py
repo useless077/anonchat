@@ -26,6 +26,14 @@ from database.users import db
 
 WATERMARK_TEXT = "@XtamilChat"
 
+# Stylish promo caption appended to every watermarked photo/album
+WATERMARK_CAPTION = (
+    "\n\n"
+    "🔥 ᴍᴏʀᴇ ᴠɪᴅᴇᴏꜱ & ᴅᴀɪʟʏ ᴜᴘᴅᴀᴛᴇꜱ 🔥\n"
+    "👉 ᴊᴏɪɴ ɴᴏᴡ ➜ https://t.me/addlist/DQ_udbUPZrs2NjI1\n"
+    "💌 ᴄʜᴀᴛ ᴡɪᴛʜ ᴜꜱ ➜ @XtamilChat"
+)
+
 WATERMARK_OPACITY = 128  # 50%
 WATERMARK_MARGIN = 18
 # Badge sits a bit higher so it never covers the bottom edge of photos
@@ -86,7 +94,6 @@ async def register_gif(client, sent_message):
             msg_id, gifs = None, [sent_message.id]
 
         start_index = len(all_ids) - len(gifs)
-        markup = _gif_links_markup(gifs, start_index)
 
         if msg_id:
             try:
@@ -401,7 +408,7 @@ async def process_single_photo(client, message):
                 client.send_photo,
                 chat_id=destination,
                 photo=str(output),
-                caption=(message.caption or "") + "\n\nFor more updates join https://t.me/addlist/DQ_udbUPZrs2NjI1",
+                caption=(message.caption or "") + WATERMARK_CAPTION,
                 has_spoiler=True
             )
 
@@ -471,7 +478,7 @@ async def process_photo_album(client, messages):
                 )
 
                 caption = (
-                    (message.caption or "") + "\n\nFor more updates join https://t.me/addlist/DQ_udbUPZrs2NjI1"
+                    (message.caption or "") + WATERMARK_CAPTION
                     if not media
                     else ""
                 )

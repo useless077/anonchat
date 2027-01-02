@@ -142,6 +142,12 @@ class Database:
         )
         return active_users // 2
 
+    async def get_all_active_pairs(self):
+        """All (user_id, partner_id) rows where partner_id is set — used to
+        rebuild in-memory sessions after a restart."""
+        cursor = self.users.find({"partner_id": {"$ne": None}}, {"_id": 1, "partner_id": 1})
+        return [(doc["_id"], doc["partner_id"]) async for doc in cursor]
+
     # ================= GROUPS =================
 
     async def add_group(self, chat_id: int, title: str):
