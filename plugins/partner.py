@@ -646,67 +646,94 @@ async def end_chat(client: Client, message: Message):
         await db.update_status(user_id, "idle")
         await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴛᴏ ᴀɴʏᴏɴᴇ!**\n\nநீங்கள் இன்னும் இணைக்கப்படவில்லை 🤷‍♂️\n\nஜோடியை தேட /search")
 
-# ----------------- Channel Picture Relay (Gpic) -----------------
-# Reply "gpic" (or "Gpic") to ANY photo → the photo is delivered to your
-# connected chat partner(s). Works for admins, bot-admins and anonymous
-# admins (group replies arrive as the group itself — both are covered).
-@Client.on_message(filters.reply & filters.photo, group=3)
-async def channel_photo_relay(client, message):
+# ----------------- /cpic — Set Channel/Group Photo -----------------
+# Reply "/cpic" to any photo in a channel/group → that photo becomes the
+# chat's profile picture. Works for admins, bot-admins and anonymous admins
+# (sender arrives as the group itself). The bot needs no admin rights of
+# its own — the PHOTO change API only needs the bot to be in the chat.
+@Client.on_message(filters.reply & filters.command("cpic"))
+async def cpic_set_photo(client, message):
+    # Channel posts (and anonymous-admin replies) arrive via filters.channel
     replied = message.reply_to_message
     if not replied or not replied.photo:
-        return
-    if not message.text or message.text.strip().lower() != "gpic":
-        return
-
-    user_id = None
-    if message.from_user:
-        user_id = message.from_user.id
-    elif message.sender_chat:
-        # Anonymous group admin — the message arrives as the group itself
-        user_id = message.sender_chat.id
-
-    if user_id is None:
+        await _reply_or_send(client, message.chat.id,
+            "⚠️ **Reply to a photo with /cpic to set it as the chat picture.**", message)
         return
 
-    partner_ids = get_partners(user_id)
-    if not partner_ids:
+    chat_id = message.chat.id
+
+    # Permission: admin / owner / anonymous admin / global bot admin
+    allowed = False
+    if message.from_user and message.from_user.id in config.ADMIN_IDS:
+        allowed = True
+    elif message.sender_chat and message.sender_chat.id == chat_id:
+        allowed = True  # anonymous group admin
+    elif message.from_user:
         try:
-            await client.send_message(
-                message.chat.id,
-                "⚠️ **You are not connected to a chat — use the bot in PM to find a partner first.**"
+            member = await client.get_chat_member(chat_id, message.from_user.id)
+            allowed = member.status in (
+                enums.ChatMemberStatus.ADMINISTRATOR,
+                enums.ChatMemberStatus.OWNER,
             )
         except Exception:
-            pass
+            allowed = False
+
+    if not allowed:
+        await _reply_or_send(client, chat_id,
+            "❌ **Only chat admins can use /cpic.**", message)
         return
 
-    photo_caption = "📸 **Connected Chat Photo**"
-    delivered = 0
-    for pid in sorted(partner_ids):
-        try:
-            sent = await replied.copy(chat_id=pid, caption=photo_caption)
-            if not sent.text:
-                client.loop.create_task(schedule_deletion(client, pid, [sent.id], delay=AUTO_DELETE_DELAY))
-            delivered += 1
-        except FloodWait as e:
-            await asyncio.sleep(int(getattr(e, "value", 3)) + 1)
-            try:
-                sent = await replied.copy(chat_id=pid, caption=photo_caption)
-                if not sent.text:
-                    client.loop.create_task(schedule_deletion(client, pid, [sent.id], delay=AUTO_DELETE_DELAY))
-                delivered += 1
-            except Exception:
-                continue
-        except Exception:
-            continue
+    # Bot must be able to change the photo — it needs admin rights itself,
+    # so check its own privileges first and tell the user what is missing.
+    try:
+        me = await client.get_me()
+        bot_member = await client.get_chat_member(chat_id, me.id)
+        can_change = (
+            bot_member.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
+            and getattr(bot_member.privileges, "can_change_info", False)
+        )
+    except Exception:
+        can_change = False
 
-    if delivered:
-        try:
-            await client.send_message(
-                message.chat.id,
-                f"📸 Photo delivered to {delivered} partner chat(s)."
+    if not can_change:
+        await _reply_or_send(client, chat_id,
+            "⚠️ **I need admin rights with 'Change Chat Info' permission to set the picture.**\n"
+            "⚠️ புகைப்படம் மாற்ற — எனக்கு 'Change Chat Info' admin உரிமை வேண்டும்", message)
+        return
+
+    # Download the replied photo and set it as the chat photo
+    import tempfile, os
+    temp_dir = tempfile.mkdtemp(prefix="cpic_")
+    try:
+        file_path = await client.download_media(
+            replied.photo.file_id,
+            file_name=os.path.join(temp_dir, "photo.jpg")
+        )
+        if not file_path or not os.path.exists(file_path):
+            raise RuntimeError("photo download failed")
+
+        # raw API: set chat photo
+        from pyrogram import raw
+        peer = await client.resolve_peer(chat_id)
+        photo = await client.save_file(file_path)
+        await client.invoke(
+            raw.functions.channels.EditPhoto(
+                channel=peer,
+                photo=raw.types.InputChatUploadedPhoto(
+                    file=photo
+                )
             )
-        except Exception:
-            pass
+        )
+        await _reply_or_send(client, chat_id,
+            "✅ **Chat picture updated!**\n"
+            "✅ அரட்டை புகைப்படம் மாற்றப்பட்டது 📸", message)
+    except Exception as e:
+        print(f"[CPIC] failed: {e}")
+        await _reply_or_send(client, chat_id,
+            f"❌ **Could not update the picture: **`{e}`", message)
+    finally:
+        import shutil
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 # ----------------- Relay Messages & Media -----------------
 
