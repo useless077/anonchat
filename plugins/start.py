@@ -25,14 +25,35 @@ ai_manage_states = {}   # {user_id: True}
 
 @Client.on_message(filters.group & filters.command("start"))
 async def group_start_cmd(client, message):
-    """Handle /start command in groups."""
+    """Handle /start command in groups.
+
+    Non-admin users spamming /start no longer flood the group: their
+    /start command and the bot's notice are removed automatically
+    (the notice lives just long enough to read the PM button)."""
     buttons = InlineKeyboardMarkup([
         [InlineKeyboardButton("🤖 Start in PM", url=f"https://t.me/{config.BOT_USERNAME}?start=WelcomeMessage")]
     ])
-    await message.reply_text(
+    sent = await message.reply_text(
         "ʏᴏᴜ ᴄᴀɴɴᴏᴛ ꜱᴛᴀʀᴛ ᴍᴇ ɪɴ ᴀ ɢʀᴏᴜᴘ. ᴄʟɪᴄᴋ ʙᴇʟᴏᴡ ᴛᴏ ᴜꜱᴇ ᴍᴇ ɪɴ ᴘʀɪᴠᴀᴛᴇ ᴄʜᴀᴛ.",
         reply_markup=buttons
     )
+
+    # Admins (incl. anonymous admins and global bot admins) keep the notice;
+    # everyone else's /start cleans itself up.
+    from utils import is_group_admin
+    if not await is_group_admin(client, message):
+        # Best effort: remove the user's /start command itself
+        # (needs Delete Messages permission; silently skipped otherwise)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        # The bot's own notice always deletes — 30 seconds is enough to
+        # read it and tap the PM button.
+        try:
+            client.loop.create_task(schedule_deletion(client, message.chat.id, [sent.id], delay=30))
+        except Exception:
+            pass
 
 # ----------------- Private Start Command -----------------
 

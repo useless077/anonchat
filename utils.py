@@ -1,6 +1,8 @@
 import random
 import asyncio
 import hashlib  # Required for duplicate check logic
+import re
+import time
 from pyrogram import Client, filters, enums
 from pyrogram.errors import FloodWait
 from pyrogram.types import Message
@@ -334,14 +336,84 @@ async def load_autodelete_state(db_client):
         print(f"[AUTODELETE] Error loading state: {e}")
 
 async def schedule_deletion(client: Client, chat_id: int, message_ids: list[int], delay: int = AUTO_DELETE_DELAY):
-    """Schedules a list of messages to be deleted after a delay."""
+    """Schedules a list of messages to be deleted after a delay.
+
+    RESTART-SAFE: the job is written to MongoDB first, so a bot restart no
+    longer cancels pending deletions — resume_pending_deletions() picks them
+    up on boot (overdue ones are deleted immediately, future ones keep the
+    remaining time)."""
+    doc_id = None
+    try:
+        doc_id = await db.add_pending_deletion(chat_id, message_ids, time.time() + delay)
+    except Exception as e:
+        print(f"[AUTODELETE] DB schedule failed: {e}")
+
     await asyncio.sleep(delay)
-    
+
     try:
         await client.delete_messages(chat_id, message_ids)
         print(f"[AUTODELETE] Deleted messages {message_ids} in chat {chat_id}")
     except Exception as e:
         print(f"[AUTODELETE] Could not delete messages {message_ids}: {e}")
+    finally:
+        if doc_id is not None:
+            try:
+                await db.remove_pending_deletion(doc_id)
+            except Exception:
+                pass
+
+
+async def resume_pending_deletions(client: Client):
+    """Runs once on startup: finish every deletion that was scheduled before
+    a restart. Overdue jobs are deleted right away (with a small stagger to
+    avoid flood limits); future jobs keep their remaining time."""
+    try:
+        pending = await db.get_pending_deletions()
+    except Exception as e:
+        print(f"[AUTODELETE] Could not load pending deletions: {e}")
+        return
+
+    now = time.time()
+    resumed = 0
+    overdue = 0
+
+    for doc in pending:
+        doc_id = doc.get("_id")
+        chat_id = doc.get("chat_id")
+        message_ids = doc.get("message_ids") or []
+        delete_at = doc.get("delete_at")
+
+        if not chat_id or not message_ids or not delete_at:
+            # corrupt entry — drop it
+            try:
+                await db.remove_pending_deletion(doc_id)
+            except Exception:
+                pass
+            continue
+
+        remaining = delete_at - now
+        if remaining <= 0:
+            remaining = min(overdue, 30) * 0.5  # stagger overdue cleanups
+            overdue += 1
+
+        async def _finish(doc_id=doc_id, chat_id=chat_id, message_ids=message_ids, remaining=remaining):
+            await asyncio.sleep(remaining)
+            try:
+                await client.delete_messages(chat_id, message_ids)
+                print(f"[AUTODELETE] (resumed) Deleted messages {message_ids} in chat {chat_id}")
+            except Exception as e:
+                print(f"[AUTODELETE] (resumed) Could not delete {message_ids} in {chat_id}: {e}")
+            try:
+                await db.remove_pending_deletion(doc_id)
+            except Exception:
+                pass
+
+        asyncio.create_task(_finish())
+        resumed += 1
+
+    if resumed:
+        print(f"[AUTODELETE] Resumed {resumed} pending deletion(s) after restart "
+              f"({overdue} overdue).")
 
 async def schedule_autodelete(message: Message, delay: int = AUTO_DELETE_DELAY):
     """
@@ -431,6 +503,27 @@ def get_online_users_count(minutes: int = 5) -> int:
         if timestamp > time_threshold:
             count += 1
     return count
+
+
+# ----------------- Link Detection (shared) -----------------
+# Used by the PM retention policy: text messages that contain links are
+# deleted after 1 hour, exactly like media.
+LINK_REGEX = re.compile(
+    r"(?:https?://|www\.)\S+"
+    r"|(?:t\.me|telegram\.(?:me|dog)|tx\.me)/\S*"
+    r"|tg://\S+"
+    r"|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+"
+    r"(?:com|net|org|in|xyz|link|io|me|tv|cc|co|uk|us|eu|app|dev|site|"
+    r"online|store|live|top|club|info|biz|rest|shop|today|click|zone|"
+    r"cyou|buzz|wiki|tech|news|video|movie|watch|moe|pw|ws|page|icu|"
+    r"vip|pro|fit|art|sbs|desi)",
+    re.IGNORECASE,
+)
+
+
+def text_has_link(text: str) -> bool:
+    """True if the text contains any kind of link (URL, t.me, bare domain)."""
+    return bool(text and LINK_REGEX.search(text))
 
 # ----------------- Logging (UPDATED WITH SPAM FILTER) -----------------
 async def _flood_safe_log_send(send_func, **kwargs):

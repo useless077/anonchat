@@ -26,6 +26,9 @@ class Database:
         self.insta_sessions = self.db["insta_sessions"]
         self.forwarder_checkpoint = self.db["forwarder_checkpoint"]
         self.cache_col = self.db["bot_cache"]
+        # Restart-safe auto-delete: every scheduled deletion is remembered
+        # here, so a restart no longer cancels pending 1-hour deletions.
+        self.pending_deletions = self.db["pending_deletions"]
 
     # ================= CONNECTION =================
 
@@ -245,6 +248,24 @@ class Database:
 
         except Exception as e:
             logger.error(f"[DB] Checkpoint save error: {e}")
+
+    # ================= PENDING DELETIONS (restart-safe auto-delete) =================
+    async def add_pending_deletion(self, chat_id, message_ids, delete_at_epoch: float):
+        """Remember a scheduled deletion so it survives bot restarts.
+        delete_at_epoch = unix seconds (float)."""
+        result = await self.pending_deletions.insert_one({
+            "chat_id": chat_id,
+            "message_ids": list(message_ids),
+            "delete_at": delete_at_epoch,
+        })
+        return result.inserted_id
+
+    async def get_pending_deletions(self):
+        cursor = self.pending_deletions.find({})
+        return [doc async for doc in cursor]
+
+    async def remove_pending_deletion(self, doc_id):
+        await self.pending_deletions.delete_one({"_id": doc_id})
 
     # ================= VIDEO CACHE / AUTO FORWARDER =================
 

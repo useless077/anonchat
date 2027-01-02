@@ -23,6 +23,7 @@ from utils import (
     cancel_search,
     waiting_users,
     schedule_deletion,
+    text_has_link,
     AUTO_DELETE_DELAY,
     profile_timers,
     SEARCH_STICKER_ID,
@@ -732,40 +733,61 @@ async def _resolve_photo_target(client, message):
     return chat_id, title, False
 
 
-async def _sender_can_manage_chat(client, message, target_chat_id) -> bool:
-    """Admin permission for the person invoking the command, checked against
-    the TARGET chat (channel or group)."""
+async def _sender_can_manage_chat(client, message, target_chat_id, is_linked=False) -> bool:
+    """Admin permission for the person invoking the command.
+
+    Authorized:
+      • global bot admins
+      • posts authored AS the target chat (channel admins posting in the
+        channel, or anonymous channel comments in the discussion group)
+      • anonymous admins of the chat where the command was typed
+      • regular admins of the TARGET chat
+      • admins of the CURRENT chat when it is the target itself or the
+        linked discussion group of the target (channel photo managed from
+        the discussion group)
+    """
     # Global bot admins
     if message.from_user and message.from_user.id in config.ADMIN_IDS:
         return True
-    # Anonymous post authored as the target channel or the current chat.
-    # Telegram only permits channel/group identity posting by its admins.
+    # Post authored as the target channel/chat itself
     if message.sender_chat and message.sender_chat.id == target_chat_id:
         return True
+    # Anonymous admin of the chat where the command was typed
+    # (sender arrives as the group/channel itself)
+    if message.sender_chat and message.sender_chat.id == message.chat.id:
+        return True
 
-    # Regular admin of the TARGET channel/group.
     if message.from_user:
+        # Regular admin of the TARGET chat
         try:
             member = await client.get_chat_member(target_chat_id, message.from_user.id)
-            allowed = member.status in (
+            if member.status in (
                 enums.ChatMemberStatus.ADMINISTRATOR,
                 enums.ChatMemberStatus.OWNER,
-            )
-            if not allowed:
-                print(
-                    f"[CPIC] Denied user={message.from_user.id} "
-                    f"source={message.chat.id} target={target_chat_id} "
-                    f"status={member.status}"
-                )
-            return allowed
+            ):
+                return True
         except Exception as e:
             print(
-                f"[CPIC] Admin lookup failed user={message.from_user.id} "
+                f"[CPIC] Target admin lookup failed user={message.from_user.id} "
                 f"target={target_chat_id}: {type(e).__name__}: {e}"
             )
-            return False
+
+        # Admin of the CURRENT chat: allowed when the current chat is the
+        # target itself, or the linked discussion group of the target
+        # (channel owner/admin managing the channel photo from comments)
+        if message.chat.id == target_chat_id or is_linked:
+            try:
+                member = await client.get_chat_member(message.chat.id, message.from_user.id)
+                if member.status in (
+                    enums.ChatMemberStatus.ADMINISTRATOR,
+                    enums.ChatMemberStatus.OWNER,
+                ):
+                    return True
+            except Exception:
+                return False
+
     print(
-        f"[CPIC] No authenticated sender "
+        f"[CPIC] Denied: no admin match "
         f"sender_chat={getattr(message.sender_chat, 'id', None)} "
         f"source={message.chat.id} target={target_chat_id}"
     )
@@ -805,9 +827,9 @@ async def _set_photo_from_reply(client, message, command_name):
             f"⚠️ எனக்கு **Admin + Change Chat Info** அனுமதி வேண்டும்", message)
         return
 
-    if not await _sender_can_manage_chat(client, message, target_chat_id):
+    if not await _sender_can_manage_chat(client, message, target_chat_id, is_linked):
         await _reply_or_send(client, message.chat.id,
-            "❌ **Only admins of the target channel/group can use this command.**", message)
+            "❌ **Only admins can use this command.**", message)
         return
 
     try:
@@ -857,11 +879,12 @@ async def relay_all(client: Client, message: Message):
     if user_id in profile_states:
         return
 
-    # --- 1-hour media retention policy ---
-    # ANY media the bot receives in private chat is silently deleted after
-    # 1 hour — whether the user is connected, not connected, or blocked by
-    # the personal-info policy. No notification is ever sent for deletion.
-    if not message.text:
+    # --- 1-hour retention policy (media AND link texts) ---
+    # ANY media (photo/video/GIF/sticker/voice/...) AND any text message
+    # containing a link is silently deleted after 1 hour — whether the user
+    # is connected, not connected, or blocked by the personal-info policy.
+    # No notification is ever sent for deletion. Restart-safe via MongoDB.
+    if not message.text or text_has_link(message.text or ""):
         client.loop.create_task(schedule_deletion(client, message.chat.id, [message.id], delay=AUTO_DELETE_DELAY))
 
     partner_ids = get_partners(user_id)
@@ -913,12 +936,15 @@ async def relay_all(client: Client, message: Message):
     dead_partners = []
     delivered = False
 
+    # Link texts are deleted after 1 hour just like media
+    retention_needed = (not message.text) or text_has_link(message.text or "")
+
     for pid in sorted(partner_ids):
         try:
             relayed_message = await message.copy(chat_id=pid)
             delivered = True
             # Silent 1-hour auto-delete for the relayed copy.
-            if not message.text:
+            if retention_needed:
                 client.loop.create_task(schedule_deletion(client, pid, [relayed_message.id], delay=AUTO_DELETE_DELAY))
         except FloodWait as e:
             print(f"[relay_all] FloodWait: {e.value}s. Waiting...")
@@ -926,7 +952,7 @@ async def relay_all(client: Client, message: Message):
             try:
                 relayed_message = await message.copy(chat_id=pid)
                 delivered = True
-                if not message.text:
+                if retention_needed:
                     client.loop.create_task(schedule_deletion(client, pid, [relayed_message.id], delay=AUTO_DELETE_DELAY))
             except Exception as e2:
                 print(f"[relay_all] Relay to {pid} failed after FloodWait: {e2}")
