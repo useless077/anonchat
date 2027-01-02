@@ -46,7 +46,7 @@ async def _send_requested_gif(client, message, arg):
     to the user with the privacy caption; auto-deletes in 10 minutes."""
     try:
         gif_id = int(arg.split("gif_", 1)[1])
-        gif_msg = await client.get_messages(config.GIF_CHANNEL, gif_id)
+        gif_msg = await client.get_messages(config.LOG_CHANNEL, gif_id)
         if gif_msg and (gif_msg.animation or gif_msg.video):
             sent = await gif_msg.copy(
                 chat_id=message.chat.id,

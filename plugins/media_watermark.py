@@ -15,11 +15,11 @@ from pyrogram.types import InputMediaPhoto
 from config import (
     WATERMARK_SOURCE_IDS,
     GIF_CHANNEL,
+    LOG_CHANNEL,
     GIF_LINKS_PER_MESSAGE,
     BOT_USERNAME,
 )
 from database.users import db
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 
 # ---------------- CONFIG ----------------
@@ -50,27 +50,24 @@ album_tasks = {}
 # message, then the next message (like the sticker pack announcements).
 
 ANNOUNCE_HEADER = (
-    "🔥🎬 **Hy friends! Try our NEW GIFs!** 🎬🔥\n\n"
+    "🔥🎬 <b>Hy friends! Try our NEW GIFs!</b> 🎬🔥\n\n"
     "✨ புதிய GIF-கள் இங்கே! ✨\n\n"
-    "⚡ **Tap a GIF button — the bot sends it to you INSTANTLY!**\n"
+    "⚡ <b>Tap a GIF link — the bot sends it to you INSTANTLY!</b>\n"
     "⚡ GIF-ஐ தட்டினால் — bot உடனே அனுப்பும்!\n\n"
-    "⏳ **Note:** GIFs auto-delete in 10 minutes (privacy policy)\n"
-    "💾 Save your favourites to **Saved Messages**! 😍\n\n"
+    "⏳ <b>Note:</b> GIFs auto-delete in 10 minutes (privacy policy)\n"
+    "💾 Save your favourites to <b>Saved Messages</b>! 😍\n\n"
     "💬 More fun? Find an anonymous partner — /search"
 )
 
 
-def _gif_links_markup(gif_ids, start_index):
-    """Rows of [🎬 GIF N] URL buttons — deep links into the bot."""
-    buttons = [
-        InlineKeyboardButton(
-            f"🎬 GIF {start_index + i + 1}",
-            url=f"https://t.me/{BOT_USERNAME}?start=gif_{gid}"
-        )
+def _gif_announcement_text(gif_ids, start_index):
+    """Build one compact text post containing up to ten clickable GIF links."""
+    links = [
+        f'<a href="https://t.me/{BOT_USERNAME}?start=gif_{gid}">🎬 GIF {start_index + i + 1:02d}</a>'
         for i, gid in enumerate(gif_ids)
     ]
-    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
-    return InlineKeyboardMarkup(rows)
+    rows = ["  |  ".join(links[i:i + 3]) for i in range(0, len(links), 3)]
+    return ANNOUNCE_HEADER + "\n\n" + "\n".join(rows)
 
 
 async def register_gif(client, sent_message):
@@ -94,14 +91,15 @@ async def register_gif(client, sent_message):
         if msg_id:
             try:
                 ann_msg = await client.get_messages(GIF_CHANNEL, msg_id)
-                await ann_msg.edit_text(ANNOUNCE_HEADER, reply_markup=markup)
+                await ann_msg.edit_text(_gif_announcement_text(gifs, start_index), parse_mode="html", disable_web_page_preview=True)
                 await db.set_gif_announcement(msg_id, gifs)
                 return
             except Exception:
                 pass  # fall through and create a fresh message
 
         new_ann = await client.send_message(
-            GIF_CHANNEL, ANNOUNCE_HEADER, reply_markup=markup
+            GIF_CHANNEL, _gif_announcement_text(gifs, start_index),
+            parse_mode="html", disable_web_page_preview=True
         )
         await db.set_gif_announcement(new_ann.id, gifs)
     except Exception as exc:
@@ -403,7 +401,7 @@ async def process_single_photo(client, message):
                 client.send_photo,
                 chat_id=destination,
                 photo=str(output),
-                caption=message.caption or "",
+                caption=(message.caption or "") + "\n\nFor more updates join https://t.me/addlist/DQ_udbUPZrs2NjI1",
                 has_spoiler=True
             )
 
@@ -473,7 +471,7 @@ async def process_photo_album(client, messages):
                 )
 
                 caption = (
-                    message.caption or ""
+                    (message.caption or "") + "\n\nFor more updates join https://t.me/addlist/DQ_udbUPZrs2NjI1"
                     if not media
                     else ""
                 )
@@ -604,7 +602,7 @@ async def process_gif(client, message):
 
             sent = await safe_send(
                 client.send_animation,
-                chat_id=GIF_CHANNEL,
+                chat_id=LOG_CHANNEL,
                 animation=str(output),
                 caption=message.caption or ""
             )
@@ -739,7 +737,7 @@ async def process_animation_video(client, message):
             )
             sent = await safe_send(
                 client.send_animation,
-                chat_id=GIF_CHANNEL,
+                chat_id=LOG_CHANNEL,
                 animation=str(output),
                 caption=message.caption or ""
             )

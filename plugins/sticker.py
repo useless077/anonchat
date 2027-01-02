@@ -286,6 +286,26 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
                     async with session.post(f"{api_base}/{method}", data=form) as response:
                         payload = await response.json(content_type=None)
             if not payload.get("ok"):
+                parameters = payload.get("parameters") or {}
+                retry_after = int(parameters.get("retry_after", 0) or 0)
+                if response.status == 429 and retry_after > 0:
+                    remaining = retry_after
+                    print(f"[REPACK] Bot API FloodWait during {method}: {remaining}s")
+                    while remaining > 0:
+                        try:
+                            await status.edit(
+                                f"⏳ Telegram rate limit — {method} will resume automatically.\\n"
+                                f"Please wait: <b>{remaining}s</b>"
+                            )
+                        except Exception:
+                            pass
+                        step = min(5, remaining)
+                        await asyncio.sleep(step)
+                        remaining -= step
+                    return await bot_api_upload(
+                        method, file_path, emoji, create=create,
+                        name=name, title=title
+                    )
                 raise RuntimeError(
                     f"Telegram Bot API {method} failed: "
                     f"{payload.get('description', 'Unknown error')}"
@@ -322,7 +342,8 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
             count += 1
             if count % 5 == 0 or count == len(downloaded):
                 await status.edit(f"Adding stickers... {count}/{len(downloaded)}")
-            await asyncio.sleep(1)
+            # Small spacing between uploads reduces burst rate-limit pressure.
+            await asyncio.sleep(2)
 
         await status.edit(
             "Sticker pack cloned successfully!\n\n"
