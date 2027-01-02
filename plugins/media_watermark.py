@@ -84,7 +84,7 @@ def _font(size):
 
 # ---------------- WATERMARK ----------------
 
-def _draw_badge(overlay, width, height, scale=1.0, min_font_size=12, font_scale=1.0):
+def _draw_badge(overlay, width, height, scale=1.0, min_font_size=12, font_scale=1.0, icon_scale=1.0):
     """Draw a transparent, centered Telegram watermark matching the approved reference."""
     draw = ImageDraw.Draw(overlay, "RGBA")
 
@@ -100,7 +100,7 @@ def _draw_badge(overlay, width, height, scale=1.0, min_font_size=12, font_scale=
     at_w, at_h = at_box[2] - at_box[0], at_box[3] - at_box[1]
     name_w, name_h = name_box[2] - name_box[0], name_box[3] - name_box[1]
 
-    icon = int(max(16, min(48, height // 16, width // 16)) * scale)
+    icon = int(max(16, min(48, height // 16, width // 16)) * scale * icon_scale)
     gap = max(4, int(icon * 0.22))
     text_gap = max(1, int(font_px * 0.04))
     text_w = at_w + text_gap + name_w
@@ -184,20 +184,20 @@ def _draw_badge(overlay, width, height, scale=1.0, min_font_size=12, font_scale=
     draw.line(points, fill=(235, 35, 55, text_alpha), width=max(2, int(font.size * 0.12)), joint="curve")
 
 
-def _watermark(image, scale=1.0):
+def _watermark(image, scale=1.0, icon_scale=1.0):
     """Full-image watermark: badge drawn on a transparent overlay and
     alpha-composited (proper opacity on photos and GIF files)."""
     base = image.convert("RGB")
     overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    _draw_badge(overlay, base.size[0], base.size[1], scale=scale)
+    _draw_badge(overlay, base.size[0], base.size[1], scale=scale, icon_scale=icon_scale)
     return Image.alpha_composite(base.convert("RGBA"), overlay).convert("RGB")
 
 
-def badge_png(width, height, path, scale=1.0, min_font_size=12, font_scale=1.0):
+def badge_png(width, height, path, scale=1.0, min_font_size=12, font_scale=1.0, icon_scale=1.0):
     """Standalone transparent badge image (for FFmpeg overlay on videos)."""
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     _draw_badge(overlay, width, height, scale=scale,
-                min_font_size=min_font_size, font_scale=font_scale)
+                min_font_size=min_font_size, font_scale=font_scale, icon_scale=icon_scale)
     overlay.save(path, "PNG")
 
 
@@ -248,7 +248,8 @@ def watermark_gif(src, dst):
                 _watermark(
                     frame.convert("RGBA"),
                     scale=GIF_WATERMARK_SCALE,
-                    min_font_size=10
+                    min_font_size=10,
+                    icon_scale=0.78
                 ).convert("RGB")
             )
 
@@ -600,7 +601,7 @@ def watermark_animation_video(src, dst):
     # at the usual 720px processing width). Photo sizing remains untouched.
     badge_png(
         scaled_w, scaled_h, badge_path,
-        scale=badge_scale, min_font_size=10, font_scale=0.67
+        scale=badge_scale, min_font_size=10, font_scale=0.67, icon_scale=0.78
     )
 
     command = [
