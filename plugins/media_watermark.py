@@ -53,7 +53,7 @@ album_messages = {}
 album_tasks = {}
 
 # ---------------- GIF LIBRARY ----------------
-# Watermarked GIFs live in GIF_CHANNEL; each one gets a numbered deep link
+# Watermarked GIFs live in LOG_CHANNEL; GIF_CHANNEL contains numbered deep links
 # (t.me/<bot>?start=gif_<id>) in an announcement message — 10 links per
 # message, then the next message (like the sticker pack announcements).
 
@@ -79,38 +79,77 @@ def _gif_announcement_text(gif_ids, start_index):
 
 
 async def register_gif(client, sent_message):
-    """Store a library GIF and announce it with a deep link."""
+    """Store a watermarked animation in LOG_CHANNEL and publish its deep link in GIF_CHANNEL."""
     try:
+        if not sent_message or not getattr(sent_message, "id", None):
+            raise ValueError("Library upload returned no Telegram message")
+
+        library_chat = getattr(getattr(sent_message, "chat", None), "id", None)
+        if library_chat is not None and library_chat != LOG_CHANNEL:
+            print(
+                f"[GIF LIBRARY] Warning: expected LOG_CHANNEL {LOG_CHANNEL}, "
+                f"received message from {library_chat}"
+            )
+
+        # Record the archive message first. The public channel only contains links.
         await db.append_gif(sent_message.id)
         all_ids = await db.get_gif_list()
 
         ann = await db.get_gif_announcement()
-        msg_id, gifs = ann.get("msg_id"), list(ann.get("gifs", []))
+        msg_id = ann.get("msg_id")
+        gifs = list(ann.get("gifs") or [])
 
         if msg_id and len(gifs) < GIF_LINKS_PER_MESSAGE:
-            gifs.append(sent_message.id)
+            if sent_message.id not in gifs:
+                gifs.append(sent_message.id)
         else:
-            # previous announcement is full (10 links) — start the next one
             msg_id, gifs = None, [sent_message.id]
 
-        start_index = len(all_ids) - len(gifs)
+        start_index = max(0, len(all_ids) - len(gifs))
+        announcement = _gif_announcement_text(gifs, start_index)
 
+        # Try updating the current 10-link post. If it was deleted or is
+        # inaccessible, publish a fresh post instead of losing this GIF link.
         if msg_id:
             try:
                 ann_msg = await client.get_messages(GIF_CHANNEL, msg_id)
-                await ann_msg.edit_text(_gif_announcement_text(gifs, start_index), parse_mode="html", disable_web_page_preview=True)
-                await db.set_gif_announcement(msg_id, gifs)
-                return
-            except Exception:
-                pass  # fall through and create a fresh message
+                if ann_msg and getattr(ann_msg, "id", None):
+                    await safe_send(
+                        ann_msg.edit_text,
+                        announcement,
+                        parse_mode="html",
+                        disable_web_page_preview=True
+                    )
+                    await db.set_gif_announcement(msg_id, gifs)
+                    print(
+                        f"[GIF ANNOUNCE] Updated channel {GIF_CHANNEL} "
+                        f"post {msg_id} with {len(gifs)} links"
+                    )
+                    return
+            except Exception as edit_error:
+                print(
+                    f"[GIF ANNOUNCE] Could not update post {msg_id} "
+                    f"in {GIF_CHANNEL}: {edit_error}; creating a new post"
+                )
 
-        new_ann = await client.send_message(
-            GIF_CHANNEL, _gif_announcement_text(gifs, start_index),
-            parse_mode="html", disable_web_page_preview=True
+        new_ann = await safe_send(
+            client.send_message,
+            GIF_CHANNEL,
+            announcement,
+            parse_mode="html",
+            disable_web_page_preview=True
         )
+        if not new_ann or not getattr(new_ann, "id", None):
+            raise RuntimeError("Telegram did not return the announcement message")
+
         await db.set_gif_announcement(new_ann.id, gifs)
+        print(
+            f"[GIF ANNOUNCE] Published channel {GIF_CHANNEL} "
+            f"post {new_ann.id} with {len(gifs)} link(s); "
+            f"library message {sent_message.id} in {LOG_CHANNEL}"
+        )
     except Exception as exc:
-        print(f"[GIF ANNOUNCE] failed: {exc}")
+        print(f"[GIF ANNOUNCE] failed (library={LOG_CHANNEL}, public={GIF_CHANNEL}): {exc}")
 
 print("[WATERMARK] Plugin loaded successfully")
 
