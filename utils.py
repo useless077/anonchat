@@ -48,6 +48,10 @@ recent_logs_cache = set()
 # user gets paired OR when the search times out (shared with plugins.partner).
 search_stickers = {}
 
+# Message IDs of the "searching..." text message per user; deleted the moment
+# the user is paired (otherwise the countdown text stays in their chat).
+search_messages = {}
+
 # ----------------- User Management -----------------
 def add_user(user_id: int):
     active_users.add(user_id)
@@ -166,6 +170,13 @@ async def check_idle_chats(client: Client):
         for u in set(to_remove):
             remove_user(u)
 
+        # 5. Drop stale timer entries: a user with no partners and not
+        #    searching has no live chat — keeping the entry would block
+        #    nothing but leak memory and keep 'online' counts wrong.
+        for uid in list(chat_timers.keys()):
+            if not get_partners(uid) and uid not in waiting_users:
+                chat_timers.pop(uid, None)
+
         await asyncio.sleep(60) # Check every minute
 
 # ----------------- Search Functions -----------------
@@ -223,6 +234,10 @@ async def check_partner_wait(client, user_id: int, message_obj=None, wait_time: 
         if user_id in waiting_users:
             waiting_users.discard(user_id)
 
+            # The "searching..." text is replaced by the timeout text below
+            # (or deleted if the edit fails) — drop our reference either way.
+            mid = search_messages.pop(user_id, None)
+
             # Remove the "searching" sticker — the timeout text and the
             # no-partner sticker replace it, so no leftovers pile up.
             sid = search_stickers.pop(user_id, None)
@@ -250,6 +265,13 @@ async def check_partner_wait(client, user_id: int, message_obj=None, wait_time: 
                     await message_obj.edit_text(timeout_text)
                 except Exception as e:
                     print(f"[DEBUG] Error editing timeout message: {e}")
+                    # Edit failed (e.g. message already deleted) — remove the
+                    # leftover "searching" text so nothing stale remains.
+                    if mid:
+                        try:
+                            await client.delete_messages(user_id, [mid])
+                        except Exception:
+                            pass
             else:
                 # Fallback if message_obj wasn't passed (backward compatibility)
                 await client.send_message(user_id, timeout_text)
@@ -271,6 +293,31 @@ def update_activity(user_id: int):
     chat_timers[user_id] = datetime.utcnow()
     for p in get_partners(user_id):
         chat_timers[p] = datetime.utcnow()
+
+# ----------------- Session Recovery (restart-safe idle chats) -----------------
+async def restore_sessions_from_db():
+    """After a bot restart the in-memory sessions are gone, which used to
+    silently 'lose' every active chat (no relay, no idle disconnect).
+    Rebuild mutual 1:1 pairs from the DB partner_id fields so chats keep
+    working and the idle checker manages them right away."""
+    try:
+        pairs = await db.get_all_active_pairs()
+        pair_map = dict(pairs)
+        restored = 0
+        for user_id, partner_id in pairs:
+            if user_id in sessions or partner_id in sessions:
+                continue
+            # restore only MUTUAL pointers — a stale one-sided value must
+            # never route messages to the wrong person
+            if pair_map.get(partner_id) == user_id:
+                set_partner(user_id, partner_id)
+                restored += 1
+        if restored:
+            print(f"[RESTORE] Rebuilt {restored} active chat(s) from database.")
+        return restored
+    except Exception as e:
+        print(f"[RESTORE] Failed to restore sessions: {e}")
+        return 0
 
 # ----------------- Auto-Delete Functions -----------------
 autodelete_enabled_chats = set()
@@ -386,22 +433,45 @@ def get_online_users_count(minutes: int = 5) -> int:
     return count
 
 # ----------------- Logging (UPDATED WITH SPAM FILTER) -----------------
+async def _flood_safe_log_send(send_func, **kwargs):
+    """Send a log entry, waiting out Telegram FloodWait instead of crashing
+    the log task (the bot used to die with 'Task exception was never
+    retrieved' on 420 FLOOD_WAIT_X bursts)."""
+    for attempt in range(3):
+        try:
+            return await send_func(**kwargs)
+        except FloodWait as e:
+            try:
+                wait = int(e.value) + 1
+            except (TypeError, ValueError):
+                wait = 3
+            print(f"[LOG] FloodWait {wait}s — waiting before retry...")
+            await asyncio.sleep(wait)
+        except Exception as e:
+            print(f"[LOG] Send failed: {e}")
+            return None
+    return None
+
+
 async def log_message(app, sender_id, sender_name, msg: Message):
     """
     Logs a message/media to the LOG_USERS with anti-spam filtering.
+    Handles EVERY media type — voice, video notes and audio are logged
+    properly now (no more 'Unhandled message type' placeholders).
     """
     # --- ANTI-SPAM FILTER ---
     text_content = msg.text or msg.caption or ""
-    
+
     # 1. Check for Spam Keywords
     if any(word.lower() in text_content.lower() for word in SPAM_KEYWORDS):
         return # Don't log spam
-    
+
     # 2. Check for Duplicates (Don't log the same message 50 times)
     # Give media its own stable key; empty-caption photos previously all
     # shared the same hash and were incorrectly suppressed after the first one.
     media_id = None
-    for media_name in ("photo", "video", "document", "sticker", "animation"):
+    for media_name in ("photo", "video", "video_note", "voice", "audio",
+                       "document", "sticker", "animation"):
         media = getattr(msg, media_name, None)
         if media:
             media_id = getattr(media, "file_unique_id", None) or getattr(media, "file_id", None)
@@ -421,50 +491,76 @@ async def log_message(app, sender_id, sender_name, msg: Message):
             recent_logs_cache.clear()
 
     # --- SEND LOG ---
-    text = f"[{datetime.utcnow().isoformat()}Z]\nFrom: <a href='tg://user?id={sender_id}'>{sender_name}</a>"
+    header = f"[{datetime.utcnow().isoformat()}Z]\nFrom: <a href='tg://user?id={sender_id}'>{sender_name}</a>"
+
+    def _caption(kind, emoji):
+        return f"{emoji} {kind} from <a href='tg://user?id={sender_id}'>{sender_name}</a>"
 
     if msg.text:
-        text += f"\n💬 Text: {msg.text}"
-        await app.send_message(config.LOG_USERS, text, parse_mode=enums.ParseMode.HTML)
-
-    elif msg.photo:
-        await app.send_photo(
-            config.LOG_USERS,
-            msg.photo.file_id,
-            caption=f"📸 Photo from <a href='tg://user?id={sender_id}'>{sender_name}</a>",
+        await _flood_safe_log_send(
+            app.send_message, chat_id=config.LOG_USERS,
+            text=f"{header}\n💬 Text: {msg.text}",
             parse_mode=enums.ParseMode.HTML
+        )
+    elif msg.photo:
+        await _flood_safe_log_send(
+            app.send_photo, chat_id=config.LOG_USERS, photo=msg.photo.file_id,
+            caption=_caption("Photo", "📸"), parse_mode=enums.ParseMode.HTML
         )
     elif msg.video:
-        await app.send_video(
-            config.LOG_USERS,
-            msg.video.file_id,
-            caption=f"🎥 Video from <a href='tg://user?id={sender_id}'>{sender_name}</a>",
+        await _flood_safe_log_send(
+            app.send_video, chat_id=config.LOG_USERS, video=msg.video.file_id,
+            caption=_caption("Video", "🎥"), parse_mode=enums.ParseMode.HTML
+        )
+    elif msg.video_note:
+        # Video notes cannot carry a caption — send the file, then the label
+        await _flood_safe_log_send(
+            app.send_video_note, chat_id=config.LOG_USERS, video_note=msg.video_note.file_id
+        )
+        await _flood_safe_log_send(
+            app.send_message, chat_id=config.LOG_USERS,
+            text=_caption("Video Note (circle)", "⭕"),
             parse_mode=enums.ParseMode.HTML
+        )
+    elif msg.voice:
+        await _flood_safe_log_send(
+            app.send_voice, chat_id=config.LOG_USERS, voice=msg.voice.file_id,
+            caption=_caption("Voice Message", "🎤"), parse_mode=enums.ParseMode.HTML
+        )
+    elif msg.audio:
+        await _flood_safe_log_send(
+            app.send_audio, chat_id=config.LOG_USERS, audio=msg.audio.file_id,
+            caption=_caption("Audio/Music", "🎵"), parse_mode=enums.ParseMode.HTML
         )
     elif msg.document:
-        await app.send_document(
-            config.LOG_USERS,
-            msg.document.file_id,
-            caption=f"📎 Document from <a href='tg://user?id={sender_id}'>{sender_name}</a>",
-            parse_mode=enums.ParseMode.HTML
+        await _flood_safe_log_send(
+            app.send_document, chat_id=config.LOG_USERS, document=msg.document.file_id,
+            caption=_caption("Document", "📎"), parse_mode=enums.ParseMode.HTML
         )
     elif msg.sticker:
-        await app.send_sticker(config.LOG_USERS, msg.sticker.file_id)
-        await app.send_message(
-            config.LOG_USERS,
-            f"🎭 Sticker from <a href='tg://user?id={sender_id}'>{sender_name}</a>",
+        await _flood_safe_log_send(
+            app.send_sticker, chat_id=config.LOG_USERS, sticker=msg.sticker.file_id
+        )
+        await _flood_safe_log_send(
+            app.send_message, chat_id=config.LOG_USERS,
+            text=_caption("Sticker", "🎭"),
             parse_mode=enums.ParseMode.HTML
         )
     elif msg.animation:
-        await app.send_animation(
-            config.LOG_USERS,
-            msg.animation.file_id,
-            caption=f"🎞 GIF/Animation from <a href='tg://user?id={sender_id}'>{sender_name}</a>",
-            parse_mode=enums.ParseMode.HTML
+        await _flood_safe_log_send(
+            app.send_animation, chat_id=config.LOG_USERS, animation=msg.animation.file_id,
+            caption=_caption("GIF/Animation", "🎞"), parse_mode=enums.ParseMode.HTML
         )
     else:
-        await app.send_message(
-            config.LOG_USERS,
-            f"⚠️ Unhandled message type from <a href='tg://user?id={sender_id}'>{sender_name}</a>",
+        # Truly unknown content — say WHAT it is so it can be added later
+        kind = "message"
+        for attr in ("location", "contact", "poll", "dice", "game", "venue",
+                     "video_note", "story_mention", "web_page"):
+            if getattr(msg, attr, None):
+                kind = attr
+                break
+        await _flood_safe_log_send(
+            app.send_message, chat_id=config.LOG_USERS,
+            text=f"{header}\n📦 Other ({kind})",
             parse_mode=enums.ParseMode.HTML
         )

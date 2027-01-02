@@ -19,7 +19,8 @@ def to_small_caps(text):
     mapping = {
         'a': 'ᴀ','b': 'ʙ','c': 'ᴄ','d': 'ᴅ','e': 'ᴇ','f': 'ғ','g': 'ɢ','h': 'ʜ',
         'i': 'ɪ','j': 'ᴊ','k': 'ᴋ','l': 'ʟ','m': 'ᴍ','n': 'ɴ','o': 'ᴏ','p': 'ᴘ',
-        'r': 'ʀ','t': 'ᴛ','u': 'ᴜ','v': 'ᴠ','w': 'ᴡ'
+        'q': 'ǫ','r': 'ʀ','s': 'ꜱ','t': 'ᴛ','u': 'ᴜ','v': 'ᴠ','w': 'ᴡ',
+        'x': 'x','y': 'ʏ','z': 'ᴢ'
     }
     mapping.update({k.upper(): v for k, v in mapping.items()})
 
@@ -37,11 +38,13 @@ def to_small_caps(text):
 
 
 CUSTOM_CAPTION_TEXT = (
-    "🔥 New Video Uploaded 🔥\n\n"
-    "Just add me in your group for more videos\n\n"
-    "Start me and get your partner now 😜❤️\n\n"
-    "📍 ᴊᴏɪɴ ɴᴏᴡ @XtamilChat\n\n"
-    "🎬 ᴍᴏʀᴇ ᴠɪᴅᴇᴏꜱ ʜᴇʀᴇ ➜ https://t.me/addlist/DQ_udbUPZrs2NjI1"
+    "🔥🔥 NEW VIDEO UPLOADED 🔥🔥\n\n"
+    "🎬 Watch & enjoy the full video! 🍿\n\n"
+    "📍 JOIN NOW ➜ @XtamilChat\n\n"
+    "🎬 ALL VIDEOS HERE ➜ https://t.me/addlist/DQ_udbUPZrs2NjI1\n\n"
+    "🤖 Add me in your group for more videos 📲\n\n"
+    "💘 Lonely? Get an anonymous chat partner now!\n"
+    "▶️ Start me & type /search 😜❤️"
 )
 
 processed_media_groups = {}
