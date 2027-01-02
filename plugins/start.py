@@ -1,8 +1,8 @@
 import asyncio
 from datetime import datetime
-from pyrogram import Client, filters, enums
+from pyrogram import Client, filters, enums, raw
 from pyrogram.errors import FloodWait
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, Sticker
 import config
 from database.users import db
 from utils import schedule_deletion
@@ -82,14 +82,30 @@ async def _send_requested_sticker_pack(client, message, arg):
         return
 
     try:
-        sticker_set = await client.get_sticker_set(pack_name)
-        stickers = list(getattr(sticker_set, "stickers", []) or [])
+        # Pyrofork's high-level get_sticker_set() exposes pack metadata,
+        # not the sticker documents. Fetch the raw set and parse its documents.
+        raw_set = await client.invoke(
+            raw.functions.messages.GetStickerSet(
+                stickerset=raw.types.InputStickerSetShortName(short_name=pack_name),
+                hash=0
+            )
+        )
+        documents = list(getattr(raw_set, "documents", []) or [])
+        stickers = []
+        for document in documents:
+            attributes = {
+                type(attribute): attribute
+                for attribute in (getattr(document, "attributes", []) or [])
+            }
+            sticker = await Sticker._parse(client, document, attributes)
+            stickers.append(sticker)
+
         if not stickers:
             await message.reply_text("⚠️ This sticker pack is empty or unavailable.")
             return
 
         sent_ids = []
-        for sticker in stickers:
+        for index, sticker in enumerate(stickers):
             while True:
                 try:
                     sent = await client.send_sticker(
@@ -97,7 +113,7 @@ async def _send_requested_sticker_pack(client, message, arg):
                         sticker=sticker.file_id,
                         reply_markup=(
                             CHAT_GROUP_BUTTON
-                            if sticker is stickers[-1]
+                            if index == len(stickers) - 1
                             else None
                         )
                     )
