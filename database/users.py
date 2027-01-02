@@ -328,6 +328,34 @@ class Database:
             logger.error(f"[DB] Media group error: {e}")
             return False
 
+    # ================= GIF LIBRARY =================
+    # Watermarked GIFs are stored in the GIF channel; their message ids are
+    # tracked here so announcement deep links can hand them out on request.
+
+    async def get_gif_list(self) -> list:
+        """Message ids of all library GIFs, oldest first."""
+        doc = await self.cache_col.find_one({"_id": "gif_list"})
+        return (doc or {}).get("msgs", [])
+
+    async def append_gif(self, msg_id: int):
+        await self.cache_col.update_one(
+            {"_id": "gif_list"},
+            {"$push": {"msgs": msg_id}},
+            upsert=True
+        )
+
+    async def get_gif_announcement(self) -> dict:
+        """Current announcement message: {"msg_id": int, "gifs": [ids]}."""
+        doc = await self.cache_col.find_one({"_id": "gif_announcement"})
+        return doc or {"msg_id": None, "gifs": []}
+
+    async def set_gif_announcement(self, msg_id: int, gifs: list):
+        await self.cache_col.update_one(
+            {"_id": "gif_announcement"},
+            {"$set": {"msg_id": msg_id, "gifs": gifs}},
+            upsert=True
+        )
+
 
 # ================= INSTANCE =================
 

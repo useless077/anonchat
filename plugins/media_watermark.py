@@ -12,7 +12,14 @@ from pyrogram import Client, filters
 from pyrogram.errors import FloodWait
 from pyrogram.types import InputMediaPhoto
 
-from config import WATERMARK_SOURCE_IDS
+from config import (
+    WATERMARK_SOURCE_IDS,
+    GIF_CHANNEL,
+    GIF_LINKS_PER_MESSAGE,
+    BOT_USERNAME,
+)
+from database.users import db
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 
 # ---------------- CONFIG ----------------
@@ -35,6 +42,69 @@ ALBUM_WAIT = 2.0
 
 album_messages = {}
 album_tasks = {}
+
+# ---------------- GIF LIBRARY ----------------
+# Watermarked GIFs live in GIF_CHANNEL; each one gets a numbered deep link
+# (t.me/<bot>?start=gif_<id>) in an announcement message — 10 links per
+# message, then the next message (like the sticker pack announcements).
+
+ANNOUNCE_HEADER = (
+    "🔥🎬 **Hy friends! Try our NEW GIFs!** 🎬🔥\n\n"
+    "✨ புதிய GIF-கள் இங்கே! ✨\n\n"
+    "⚡ **Tap a GIF button — the bot sends it to you INSTANTLY!**\n"
+    "⚡ GIF-ஐ தட்டினால் — bot உடனே அனுப்பும்!\n\n"
+    "⏳ **Note:** GIFs auto-delete in 10 minutes (privacy policy)\n"
+    "💾 Save your favourites to **Saved Messages**! 😍\n\n"
+    "💬 More fun? Find an anonymous partner — /search"
+)
+
+
+def _gif_links_markup(gif_ids, start_index):
+    """Rows of [🎬 GIF N] URL buttons — deep links into the bot."""
+    buttons = [
+        InlineKeyboardButton(
+            f"🎬 GIF {start_index + i + 1}",
+            url=f"https://t.me/{BOT_USERNAME}?start=gif_{gid}"
+        )
+        for i, gid in enumerate(gif_ids)
+    ]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    return InlineKeyboardMarkup(rows)
+
+
+async def register_gif(client, sent_message):
+    """Store a library GIF and announce it with a deep link."""
+    try:
+        await db.append_gif(sent_message.id)
+        all_ids = await db.get_gif_list()
+
+        ann = await db.get_gif_announcement()
+        msg_id, gifs = ann.get("msg_id"), list(ann.get("gifs", []))
+
+        if msg_id and len(gifs) < GIF_LINKS_PER_MESSAGE:
+            gifs.append(sent_message.id)
+        else:
+            # previous announcement is full (10 links) — start the next one
+            msg_id, gifs = None, [sent_message.id]
+
+        start_index = len(all_ids) - len(gifs)
+        markup = _gif_links_markup(gifs, start_index)
+
+        if msg_id:
+            try:
+                ann_msg = await client.get_messages(GIF_CHANNEL, msg_id)
+                await ann_msg.edit_text(ANNOUNCE_HEADER, reply_markup=markup)
+                await db.set_gif_announcement(msg_id, gifs)
+                return
+            except Exception:
+                pass  # fall through and create a fresh message
+
+        new_ann = await client.send_message(
+            GIF_CHANNEL, ANNOUNCE_HEADER, reply_markup=markup
+        )
+        await db.set_gif_announcement(new_ann.id, gifs)
+    except Exception as exc:
+        print(f"[GIF ANNOUNCE] failed: {exc}")
 
 print("[WATERMARK] Plugin loaded successfully")
 
@@ -457,8 +527,6 @@ async def collect_album(client, message):
 
 async def process_gif(client, message):
 
-    destination = message.chat.id
-
     try:
         print(
             f"[WATERMARK] Processing GIF "
@@ -486,15 +554,20 @@ async def process_gif(client, message):
                 str(output)
             )
 
-            await safe_send(
+            sent = await safe_send(
                 client.send_animation,
-                chat_id=destination,
+                chat_id=GIF_CHANNEL,
                 animation=str(output),
                 caption=message.caption or ""
             )
 
-            await safe_delete(client, destination, message.id)
-            print(f"[WATERMARK] Replaced GIF {message.id} in {destination}")
+            # Register in the library + announce with a deep link
+            await register_gif(client, sent)
+
+            # The watermarked GIF lives in the library channel now:
+            # remove the original from the source channel
+            await safe_delete(client, message.chat.id, message.id)
+            print(f"[WATERMARK] GIF stored in library channel {GIF_CHANNEL}")
 
     except Exception as exc:
         print(f"[GIF PROCESS ERROR] {exc}")
@@ -593,7 +666,6 @@ def watermark_animation_video(src, dst):
 
 
 async def process_animation_video(client, message):
-    destination = message.chat.id
     try:
         print(f"[WATERMARK] Processing Telegram animation {message.id}")
         with tempfile.TemporaryDirectory(prefix="anonchat_animation_") as folder:
@@ -607,14 +679,15 @@ async def process_animation_video(client, message):
             await asyncio.to_thread(
                 watermark_animation_video, downloaded, str(output)
             )
-            await safe_send(
+            sent = await safe_send(
                 client.send_animation,
-                chat_id=destination,
+                chat_id=GIF_CHANNEL,
                 animation=str(output),
                 caption=message.caption or ""
             )
-            await safe_delete(client, destination, message.id)
-            print(f"[WATERMARK] Replaced animation {message.id} in {destination}")
+            await register_gif(client, sent)
+            await safe_delete(client, message.chat.id, message.id)
+            print(f"[WATERMARK] Animation stored in library channel {GIF_CHANNEL}")
     except Exception as exc:
         print(f"[ANIMATION PROCESS ERROR] {exc}")
 

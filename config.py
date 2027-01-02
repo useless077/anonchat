@@ -80,6 +80,13 @@ ENABLE_SHRINKME = get_env_variable("ENABLE_SHRINKME", "false").lower() == "true"
 # List of Group IDs to post to
 FORWARDER_DEST_IDS = [int(x) for x in get_env_variable('FORWARDER_DEST_IDS', '-1003958260889').replace(" ", "").split(",") if x.strip()]
 
+# GIF Library: watermarked GIFs are posted to this channel (NOT back into
+# the source channel) and announced there with clickable deep links; the bot
+# re-sends each GIF in PM on request — auto-deleting after 10 minutes.
+GIF_CHANNEL = int(get_env_variable('GIF_CHANNEL', '-1005632666799'))
+GIF_LINKS_PER_MESSAGE = 10          # "Gif N" links per announcement message
+GIF_USER_TTL = 10 * 60              # bot-sent GIF auto-delete: 10 minutes
+
 # Multi-partner chat: max simultaneous partners one user can be connected to
 MAX_PARTNERS = int(get_env_variable('MAX_PARTNERS', '3'))
 if MAX_PARTNERS < 1:

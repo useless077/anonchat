@@ -4,6 +4,7 @@ from pyrogram import Client, filters, enums
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 import config
 from database.users import db
+from utils import schedule_deletion
 
 # Import necessary components
 from plugins.partner import (
@@ -33,6 +34,38 @@ async def group_start_cmd(client, message):
     )
 
 # ----------------- Private Start Command -----------------
+
+GIF_REQUEST_CAPTION = (
+    "🎬 **Your GIF is here!**\n\n"
+    "⚠️ Dear user, due to privacy policy this GIF will auto-delete in 10 min, "
+    "so please store it somewhere in your **Saved Messages** 😊"
+)
+
+async def _send_requested_gif(client, message, arg):
+    """Deep link t.me/<bot>?start=gif_<id>: hand the requested library GIF
+    to the user with the privacy caption; auto-deletes in 10 minutes."""
+    try:
+        gif_id = int(arg.split("gif_", 1)[1])
+        gif_msg = await client.get_messages(config.GIF_CHANNEL, gif_id)
+        if gif_msg and (gif_msg.animation or gif_msg.video):
+            sent = await gif_msg.copy(
+                chat_id=message.chat.id,
+                caption=GIF_REQUEST_CAPTION
+            )
+            asyncio.create_task(
+                schedule_deletion(
+                    client, message.chat.id, [sent.id],
+                    delay=config.GIF_USER_TTL
+                )
+            )
+        else:
+            await message.reply_text("⚠️ **This GIF is no longer available.** 😢")
+    except ValueError:
+        await message.reply_text("⚠️ **Invalid GIF link.**")
+    except Exception as e:
+        print(f"[GIF] delivery failed: {e}")
+        await message.reply_text("⚠️ **This GIF is no longer available.** 😢")
+
 
 @Client.on_message(filters.private & filters.command("start"))
 async def start_cmd(client, message):
@@ -79,6 +112,12 @@ async def start_cmd(client, message):
     # 3. Handle Start Arguments
     if len(message.command) > 1:
         arg = message.command[1]
+
+        # GIF library deep link: hand the GIF over and stop here
+        if arg.startswith("gif_"):
+            await _send_requested_gif(client, message, arg)
+            return
+
         if arg == "WelcomeMessage":
             welcome_extra = "ᴛʜᴀɴᴋꜱ ꜰᴏʀ ꜱᴛᴀʀᴛɪɴɢ ʜᴇʀᴇ!\n"
         else:
