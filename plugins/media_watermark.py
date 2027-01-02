@@ -28,8 +28,8 @@ WATERMARK_TEXT = "@XtamilChat"
 
 # Stylish promo caption appended to every watermarked photo/album
 WATERMARK_CAPTION = (
-    "🔥 ᴍᴏʀᴇ ᴠɪᴅᴇᴏꜱ & ᴅᴀɪʟʏ ᴜᴘᴅᴀᴛᴇꜱ 🔥\n"
-    "👉 ᴊᴏɪɴ ɴᴏᴡ ➜ https://t.me/addlist/DQ_udbUPZrs2NjI1\n"
+    "🔥 ᴍᴏʀᴇ ᴠɪᴅᴇᴏꜱ & ᴅᴀɪʟʏ ᴜᴘᴅᴀᴛᴇꜱ 🔥\n\n"
+    "👉 ᴊᴏɪɴ ɴᴏᴡ ➜ https://t.me/addlist/DQ_udbUPZrs2NjI1\n\n"
     "💌 ᴄʜᴀᴛ ᴡɪᴛʜ ᴜꜱ ➜ @XtamilChat"
 )
 
