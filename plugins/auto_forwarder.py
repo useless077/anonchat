@@ -42,8 +42,7 @@ CUSTOM_CAPTION_TEXT = (
     "🎬 Watch & enjoy the full video! 🍿\n\n"
     "📍 JOIN NOW ➜ @XtamilChat\n\n"
     "🎬 ALL VIDEOS HERE ➜ https://t.me/addlist/DQ_udbUPZrs2NjI1\n\n"
-    "🤖 Add me in your group for more videos 📲\n\n"
-    "💘 Lonely? Get an anonymous chat partner now!\n"
+    "💘 Lonely? Get an anonymous chat partner now!\n\n"
     "▶️ Start me & type /search 😜❤️"
 )
 
