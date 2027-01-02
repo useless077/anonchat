@@ -740,7 +740,7 @@ async def _sender_can_manage_chat(client, message, target_chat_id) -> bool:
         return True
     # Anonymous post authored as the target channel or the current chat.
     # Telegram only permits channel/group identity posting by its admins.
-    if message.sender_chat and message.sender_chat.id in (message.chat.id, target_chat_id):
+    if message.sender_chat and message.sender_chat.id == target_chat_id:
         return True
 
     # Regular admin of the TARGET channel/group.
