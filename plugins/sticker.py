@@ -61,15 +61,22 @@ def build_sticker_index_text(packs):
     )
 
 
-async def publish_sticker_pack_link(client, pack_name):
-    """Append a pack link to a persistent 10-pack channel post."""
+async def publish_sticker_pack_link(client, pack_name, pack_number):
+    """Append a numbered pack link to a 10-pack channel index."""
     state = await db.cache_col.find_one({"_id": STICKER_INDEX_STATE_ID}) or {}
     packs = list(state.get("packs") or [])
-    next_number = int(state.get("next_number", 1))
     message_id = state.get("message_id")
-    entry = {"number": next_number, "url": f"https://t.me/addstickers/{pack_name}"}
+    entry = {
+        "number": int(pack_number),
+        "url": f"https://t.me/addstickers/{pack_name}"
+    }
 
-    if not message_id or len(packs) >= 10:
+    # Avoid duplicate entries if the publish step is retried.
+    if not any(int(item.get("number", -1)) == int(pack_number) for item in packs):
+        packs.append(entry)
+    packs = sorted(packs, key=lambda item: int(item["number"]))
+
+    if not message_id or len(packs) > 10:
         packs = [entry]
         sent = await client.send_message(
             chat_id=STICKER_INDEX_CHANNEL_ID,
@@ -78,25 +85,32 @@ async def publish_sticker_pack_link(client, pack_name):
             disable_web_page_preview=True
         )
         message_id = sent.id
-        print(f"[REPACK] Started sticker index batch at Pack {next_number}")
+        print(f"[REPACK] Sticker index post created for Pack {pack_number}")
     else:
-        packs.append(entry)
-        await client.edit_message_text(
-            chat_id=STICKER_INDEX_CHANNEL_ID,
-            message_id=message_id,
-            text=build_sticker_index_text(packs),
-            parse_mode="html",
-            disable_web_page_preview=True
-        )
-        print(f"[REPACK] Updated sticker index with Pack {next_number}")
+        try:
+            await client.edit_message_text(
+                chat_id=STICKER_INDEX_CHANNEL_ID,
+                message_id=message_id,
+                text=build_sticker_index_text(packs),
+                parse_mode="html",
+                disable_web_page_preview=True
+            )
+            print(f"[REPACK] Sticker index updated for Pack {pack_number}")
+        except Exception as edit_error:
+            # A stale/deleted message ID should not block future pack links.
+            print(f"[REPACK] Index edit failed ({type(edit_error).__name__}: {edit_error}); creating a fresh post")
+            packs = [entry]
+            sent = await client.send_message(
+                chat_id=STICKER_INDEX_CHANNEL_ID,
+                text=build_sticker_index_text(packs),
+                parse_mode="html",
+                disable_web_page_preview=True
+            )
+            message_id = sent.id
 
     await db.cache_col.update_one(
         {"_id": STICKER_INDEX_STATE_ID},
-        {"$set": {
-            "next_number": next_number + 1,
-            "message_id": message_id,
-            "packs": packs
-        }},
+        {"$set": {"message_id": message_id, "packs": packs}},
         upsert=True
     )
 
@@ -109,14 +123,18 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
     old_pack = replied.sticker.set_name
     if not old_pack:
         return await message.reply("This sticker is not part of a sticker pack.")
-    # Default naming: /repack alone clones as "New Pack N @XtamilChat",
-    # /repack my_name clones as "My_name N"... numbers auto-increment.
-    if len(message.command) < 2:
-        requested_name = "new_pack"
+    # /repack alone creates New Pack 1 @XtamilChat, then Pack 2, etc.
+    # Custom names supplied after /repack keep their existing behaviour.
+    default_repack = len(message.command) < 2
+    pack_number = None
+    if default_repack:
+        counter = await db.cache_col.find_one({"_id": "sticker_pack_counter"}) or {}
+        pack_number = int(counter.get("next_number", 1))
+        requested_name = f"new_pack_{pack_number}"
+        new_title = f"New Pack {pack_number} @XtamilChat"
     else:
         requested_name = message.command[1]
-
-    new_title = " ".join(message.command[2:]).strip().strip('"') or requested_name.replace("_", " ").title()
+        new_title = " ".join(message.command[2:]).strip().strip('"') or requested_name.replace("_", " ").title()
     if not 1 <= len(new_title) <= 64:
         return await message.reply("Pack title must be between 1 and 64 characters.")
 
@@ -288,13 +306,29 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
             f"Stickers: {count}"
         )
 
-        # Append the new pack to the persistent 10-pack channel index.
+        # Reserve the next default number only after Telegram created the pack.
+        if default_repack:
+            await db.cache_col.update_one(
+                {"_id": "sticker_pack_counter"},
+                {"$set": {"next_number": pack_number + 1}},
+                upsert=True
+            )
+
+        # Publish the clickable link in the configured channel.
         try:
-            await publish_sticker_pack_link(client, new_name)
+            await publish_sticker_pack_link(
+                client, new_name, pack_number if default_repack else
+                int((await db.cache_col.find_one({"_id": "sticker_pack_counter"}) or {}).get("next_number", 2)) - 1
+            )
         except Exception as announce_error:
             print(
-                "[REPACK] Pack created, but sticker index update failed: "
+                "[REPACK] Pack created, but channel post failed: "
                 f"{type(announce_error).__name__}: {announce_error}"
+            )
+            await status.edit(
+                "Sticker pack created, but channel posting failed. "
+                f"Please check bot channel permissions. Error: {announce_error}\n"
+                f"https://t.me/addstickers/{new_name}"
             )
     except Exception as e:
         print(f"[REPACK ERROR] {type(e).__name__}: {e}")
