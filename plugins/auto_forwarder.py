@@ -10,7 +10,7 @@ from config import (
     LOG_USERS
 )
 from database.users import db
-from utils import check_bot_permissions
+from utils import check_bot_permissions, schedule_deletion
 
 # ================================
 # SMALL CAPS
@@ -51,14 +51,8 @@ processed_media_groups = {}
 # ================================
 # AUTO DELETE
 # ================================
-async def delete_after_delay(client, chat_id, message_id):
-    """Delete each forwarded post AUTO_DELETE_DELAY after it was sent."""
-    await asyncio.sleep(AUTO_DELETE_DELAY)
-    try:
-        await client.delete_messages(chat_id, message_id)
-        print(f"[AUTO DELETE] Deleted forwarded post {message_id} in {chat_id}")
-    except Exception as exc:
-        print(f"[AUTO DELETE ERROR] {chat_id}/{message_id}: {exc}")
+# Forwarded posts now use the shared, MongoDB-backed schedule_deletion, so
+# their pending 1-hour deletions survive bot restarts too.
 
 
 # ================================
@@ -141,11 +135,12 @@ async def forward_worker(client: Client):
                         has_spoiler=True
                     )
 
-                    # Schedule deletion for this exact post immediately.
-                    # This also ensures the last post is deleted even if no newer
-                    # post arrives in the destination group.
+                    # Schedule deletion for this exact post immediately
+                    # (restart-safe, shared with the other auto-deletes).
+                    # This also ensures the last post is deleted even if no
+                    # newer post arrives in the destination group.
                     asyncio.create_task(
-                        delete_after_delay(client, chat_id, sent.id)
+                        schedule_deletion(client, chat_id, [sent.id], delay=AUTO_DELETE_DELAY)
                     )
 
                     # LOG

@@ -6,7 +6,7 @@ from aiohttp import web
 from config import API_ID, API_HASH, BOT_TOKEN, PORT, MONGO_URI, MONGO_DB_NAME, LOG_CHANNEL
 from database.users import Database
 from plugins.web_support import web_server
-from utils import check_idle_chats, safe_reply, restore_sessions_from_db
+from utils import check_idle_chats, safe_reply, restore_sessions_from_db, resume_pending_deletions
 
 # ✅ IMPORTS FOR AUTO FORWARDER
 from plugins.ai import load_ai_state, start_greeting_task
@@ -66,6 +66,10 @@ class Bot(Client):
 
             # --- Restore active 1:1 chats from the DB (restart-safe) ---
             await restore_sessions_from_db()
+
+            # --- Resume pending auto-deletions (restart-safe 1-hour policy) ---
+            logging.info("Resuming pending auto-deletions...")
+            asyncio.create_task(resume_pending_deletions(self))
             
             # --- Start AI Greeting ---
             logging.info("Starting AI greeting scheduler...")

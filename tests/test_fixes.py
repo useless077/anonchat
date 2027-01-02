@@ -302,10 +302,14 @@ async def cpic_tests():
     check("bot without rights → told what permission is needed", "Change Chat Info" in r)
     check("no photo set without rights", client.set_chat_photo.await_count == 0)
 
-    # 4. Non-admin rejected
+    # 4. Non-admin rejected (bot HAS admin rights, user does not)
     client = make_client()
-    client.get_chat_member = AsyncMock(return_value=SimpleNamespace(
-        status=enums.ChatMemberStatus.MEMBER, privileges=None))
+    async def gcm4(cid, uid):
+        if uid == 42:  # the bot itself
+            return SimpleNamespace(status=enums.ChatMemberStatus.ADMINISTRATOR,
+                                   privileges=SimpleNamespace(can_change_info=True))
+        return SimpleNamespace(status=enums.ChatMemberStatus.MEMBER, privileges=None)
+    client.get_chat_member = AsyncMock(side_effect=gcm4)
     msg = cpic_msg(-100999, from_user=True)  # random user, no admin rights anywhere
     await partner._set_photo_from_reply(client, msg, "/cpic")
     r = reply_of(client, msg)
