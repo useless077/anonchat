@@ -777,8 +777,10 @@ async def _bot_can_change_photo(client, target_chat_id) -> bool:
     try:
         me = await client.get_me()
         member = await client.get_chat_member(target_chat_id, me.id)
+        if member.status == enums.ChatMemberStatus.OWNER:
+            return True
         return (
-            member.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
+            member.status == enums.ChatMemberStatus.ADMINISTRATOR
             and bool(getattr(member.privileges, "can_change_info", False))
         )
     except Exception as e:
@@ -795,15 +797,17 @@ async def _set_photo_from_reply(client, message, command_name):
 
     target_chat_id, target_title, is_linked = await _resolve_photo_target(client, message)
 
-    if not await _sender_can_manage_chat(client, message, target_chat_id):
-        await _reply_or_send(client, message.chat.id,
-            "❌ **Only admins can use this command.**", message)
-        return
-
+    # Check bot rights first. Without bot admin access Telegram cannot reliably
+    # verify channel admins, which otherwise causes a misleading user-denial message.
     if not await _bot_can_change_photo(client, target_chat_id):
         await _reply_or_send(client, message.chat.id,
             f"⚠️ **I need to be an ADMIN in {target_title} with the 'Change Chat Info' permission.**\n"
             f"⚠️ எனக்கு **Admin + Change Chat Info** அனுமதி வேண்டும்", message)
+        return
+
+    if not await _sender_can_manage_chat(client, message, target_chat_id):
+        await _reply_or_send(client, message.chat.id,
+            "❌ **Only admins of the target channel/group can use this command.**", message)
         return
 
     try:

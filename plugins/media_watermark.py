@@ -28,11 +28,16 @@ WATERMARK_TEXT = "@XtamilChat"
 
 # Stylish promo caption appended to every watermarked photo/album
 WATERMARK_CAPTION = (
-    "\n\n"
     "🔥 ᴍᴏʀᴇ ᴠɪᴅᴇᴏꜱ & ᴅᴀɪʟʏ ᴜᴘᴅᴀᴛᴇꜱ 🔥\n"
     "👉 ᴊᴏɪɴ ɴᴏᴡ ➜ https://t.me/addlist/DQ_udbUPZrs2NjI1\n"
     "💌 ᴄʜᴀᴛ ᴡɪᴛʜ ᴜꜱ ➜ @XtamilChat"
 )
+
+
+def format_watermark_caption(original_caption):
+    """Keep the source caption readable and separate the promo block clearly."""
+    original_caption = (original_caption or "").strip()
+    return f"{original_caption}\n\n\n{WATERMARK_CAPTION}" if original_caption else WATERMARK_CAPTION
 
 WATERMARK_OPACITY = 128  # 50%
 WATERMARK_MARGIN = 18
@@ -447,7 +452,7 @@ async def process_single_photo(client, message):
                 client.send_photo,
                 chat_id=destination,
                 photo=str(output),
-                caption=(message.caption or "") + WATERMARK_CAPTION,
+                caption=format_watermark_caption(message.caption),
                 has_spoiler=True
             )
 
@@ -517,7 +522,7 @@ async def process_photo_album(client, messages):
                 )
 
                 caption = (
-                    (message.caption or "") + WATERMARK_CAPTION
+                    format_watermark_caption(message.caption)
                     if not media
                     else ""
                 )

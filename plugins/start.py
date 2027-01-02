@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime
 from pyrogram import Client, filters, enums
+from pyrogram.errors import FloodWait
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 import config
 from database.users import db
@@ -38,7 +39,8 @@ async def group_start_cmd(client, message):
 GIF_REQUEST_CAPTION = (
     "🎬 **Your GIF is here!**\n\n"
     "⚠️ Dear user, due to privacy policy this GIF will auto-delete in 10 min, "
-    "so please store it somewhere in your **Saved Messages** 😊"
+    "so please store it somewhere in your **Saved Messages** 😊\n\n"
+    "💬 Join our chat group: https://t.me/Tamil_CouplesVc"
 )
 
 async def _send_requested_gif(client, message, arg):
@@ -65,6 +67,54 @@ async def _send_requested_gif(client, message, arg):
     except Exception as e:
         print(f"[GIF] delivery failed: {e}")
         await message.reply_text("⚠️ **This GIF is no longer available.** 😢")
+
+
+async def _send_requested_sticker_pack(client, message, arg):
+    """Deliver every sticker in a cloned pack through the bot deep link."""
+    pack_name = arg.split("sticker_", 1)[1] if "sticker_" in arg else ""
+    if not pack_name:
+        await message.reply_text("⚠️ Invalid sticker link.")
+        return
+
+    try:
+        sticker_set = await client.get_sticker_set(pack_name)
+        stickers = list(getattr(sticker_set, "stickers", []) or [])
+        if not stickers:
+            await message.reply_text("⚠️ This sticker pack is empty or unavailable.")
+            return
+
+        sent_ids = []
+        for sticker in stickers:
+            while True:
+                try:
+                    sent = await client.send_sticker(
+                        chat_id=message.chat.id,
+                        sticker=sticker.file_id
+                    )
+                    sent_ids.append(sent.id)
+                    break
+                except FloodWait as e:
+                    await asyncio.sleep(max(1, int(getattr(e, "value", 1)) + 1))
+            await asyncio.sleep(0.25)
+
+        join_msg = await client.send_message(
+            message.chat.id,
+            "💬 <b>Join our chat group</b>\n"
+            "👉 https://t.me/Tamil_CouplesVc",
+            parse_mode=enums.ParseMode.HTML,
+            disable_web_page_preview=True
+        )
+        sent_ids.append(join_msg.id)
+        asyncio.create_task(
+            schedule_deletion(
+                client, message.chat.id, sent_ids,
+                delay=config.GIF_USER_TTL
+            )
+        )
+        print(f"[STICKER] Delivered pack {pack_name}: {len(stickers)} stickers to {message.from_user.id}")
+    except Exception as e:
+        print(f"[STICKER] delivery failed for {pack_name}: {type(e).__name__}: {e}")
+        await message.reply_text("⚠️ This sticker pack is no longer available.")
 
 
 @Client.on_message(filters.private & filters.command("start"))
@@ -113,9 +163,12 @@ async def start_cmd(client, message):
     if len(message.command) > 1:
         arg = message.command[1]
 
-        # GIF library deep link: hand the GIF over and stop here
+        # Media deep links are handled before the profile welcome flow.
         if arg.startswith("gif_"):
             await _send_requested_gif(client, message, arg)
+            return
+        if arg.startswith("sticker_"):
+            await _send_requested_sticker_pack(client, message, arg)
             return
 
         if arg == "WelcomeMessage":

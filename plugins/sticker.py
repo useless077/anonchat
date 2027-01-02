@@ -11,7 +11,7 @@ from pyrogram.types import Message
 from pyrogram.errors import FloodWait
 from pyrogram import raw
 from pyrogram.types import Sticker
-from config import ADMIN_IDS, BOT_TOKEN
+from config import ADMIN_IDS, BOT_TOKEN, BOT_USERNAME
 from database.users import db
 
 async def retry_floodwait(action, status=None, label="Telegram request"):
@@ -63,12 +63,12 @@ def build_sticker_index_text(packs):
     for offset in range(0, len(packs), 3):
         row = packs[offset:offset + 3]
         rows.append("  |  ".join(
-            f'<a href="{escape(item["url"], quote=True)}">Pack {int(item["number"]):02d}</a>'
+            f'<a href="{escape(item["url"], quote=True)}">Sticker {int(item["number"]):02d}</a>'
             for item in row
         ))
 
     return (
-        "🎬 <b>StickersTamil · Video Sticker Packs ♥️👇</b>\n\n"
+        "🎬 <b>StickersTamil · Sticker Packs ♥️👇</b>\n\n"
         "Hello folks! 🎊 😋 🙌 ✌️\n"
         "Your new sticker packs are here!\n\n"
         + "\n".join(rows)
@@ -84,8 +84,15 @@ async def publish_sticker_pack_link(client, pack_name, pack_number):
     message_id = state.get("message_id")
     entry = {
         "number": int(pack_number),
-        "url": f"https://t.me/addstickers/{pack_name}"
+        "url": f"https://t.me/{BOT_USERNAME}?start=sticker_{pack_name}"
     }
+
+    # Migrate previously stored addstickers URLs to bot-delivery deep links.
+    for item in packs:
+        old_url = str(item.get("url") or "")
+        if "t.me/addstickers/" in old_url:
+            old_name = old_url.rsplit("/", 1)[-1].split("?", 1)[0]
+            item["url"] = f"https://t.me/{BOT_USERNAME}?start=sticker_{old_name}"
 
     # Avoid duplicate entries if the publish step is retried.
     if not any(int(item.get("number", -1)) == int(pack_number) for item in packs):
