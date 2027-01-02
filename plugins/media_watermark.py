@@ -139,13 +139,33 @@ def _draw_badge(overlay, width, height, scale=1.0, min_font_size=12, font_scale=
     cy = y + pad + content_h / 2
     r = icon / 2
     draw.ellipse((cx-r, cy-r, cx+r, cy+r), fill=(34, 158, 221, 235))
+    # Crisp Telegram-style paper plane: main silhouette plus folded wing cut.
     draw.polygon(
         [
-            (cx - 0.42 * r, cy - 0.08 * r),
-            (cx + 0.46 * r, cy - 0.30 * r),
-            (cx + 0.05 * r, cy + 0.38 * r),
+            (cx - 0.62 * r, cy - 0.08 * r),
+            (cx + 0.66 * r, cy - 0.52 * r),
+            (cx + 0.29 * r, cy + 0.62 * r),
+            (cx + 0.02 * r, cy + 0.22 * r),
+            (cx - 0.22 * r, cy + 0.40 * r),
+            (cx - 0.16 * r, cy + 0.10 * r),
         ],
         fill=(255, 255, 255, 255)
+    )
+    draw.polygon(
+        [
+            (cx - 0.16 * r, cy + 0.10 * r),
+            (cx + 0.66 * r, cy - 0.52 * r),
+            (cx + 0.02 * r, cy + 0.22 * r),
+        ],
+        fill=(34, 158, 221, 255)
+    )
+    draw.polygon(
+        [
+            (cx + 0.02 * r, cy + 0.22 * r),
+            (cx + 0.29 * r, cy + 0.62 * r),
+            (cx + 0.22 * r, cy + 0.02 * r),
+        ],
+        fill=(220, 245, 255, 255)
     )
 
     text_x = x + pad + icon + gap
@@ -184,12 +204,12 @@ def _draw_badge(overlay, width, height, scale=1.0, min_font_size=12, font_scale=
     draw.line(points, fill=(235, 35, 55, text_alpha), width=max(2, int(font.size * 0.12)), joint="curve")
 
 
-def _watermark(image, scale=1.0, icon_scale=1.0):
+def _watermark(image, scale=1.0, icon_scale=1.0, min_font_size=12, font_scale=1.0):
     """Full-image watermark: badge drawn on a transparent overlay and
     alpha-composited (proper opacity on photos and GIF files)."""
     base = image.convert("RGB")
     overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    _draw_badge(overlay, base.size[0], base.size[1], scale=scale, icon_scale=icon_scale)
+    _draw_badge(overlay, base.size[0], base.size[1], scale=scale, icon_scale=icon_scale, min_font_size=min_font_size, font_scale=font_scale)
     return Image.alpha_composite(base.convert("RGBA"), overlay).convert("RGB")
 
 
@@ -249,6 +269,7 @@ def watermark_gif(src, dst):
                     frame.convert("RGBA"),
                     scale=GIF_WATERMARK_SCALE,
                     min_font_size=10,
+                    font_scale=0.67,
                     icon_scale=0.78
                 ).convert("RGB")
             )
