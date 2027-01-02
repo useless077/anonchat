@@ -422,7 +422,7 @@ async def back_to_start_cb(client, query):
         buttons = InlineKeyboardMarkup([
             [InlineKeyboardButton("🔍 ꜱᴇᴀʀᴄʜ ᴘᴀʀᴛɴᴇʀ", callback_data="menu_search")],
             [InlineKeyboardButton("👤 ᴍʏ ᴘʀᴏꜰɪʟᴇ", callback_data="menu_profile")],
-            [InlineKeyboardButton("Main Channel", url="https://t.me/venuma"), InlineKeyboardButton("XTamil Chat", url="https://t.me/xtamilchat")],
+            [InlineKeyboardButton("StickersTamil", url="https://t.me/StickersTamil"), InlineKeyboardButton("XTamil Chat", url="https://t.me/xtamilchat")],
             [InlineKeyboardButton("➕ ᴀᴅᴅ ᴛᴏ ɢʀᴏᴜᴘ", url=f"https://t.me/{config.BOT_USERNAME}?startgroup=true")],
             [InlineKeyboardButton("📜 ʜᴇʟᴘ", callback_data="menu_help")]
         ])

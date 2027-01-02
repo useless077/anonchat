@@ -84,7 +84,7 @@ FORWARDER_DEST_IDS = [int(x) for x in get_env_variable('FORWARDER_DEST_IDS', '-1
 # the source channel) and announced there with clickable deep links; the bot
 # re-sends each GIF in PM on request — auto-deleting after 10 minutes.
 GIF_CHANNEL = int(get_env_variable('GIF_CHANNEL', '-1005632666799'))
-GIF_LINKS_PER_MESSAGE = 10          # "Gif N" links per announcement message
+GIF_LINKS_PER_MESSAGE = 30          # "Gif N" links per announcement message
 GIF_USER_TTL = 10 * 60              # bot-sent GIF auto-delete: 10 minutes
 
 # Multi-partner chat: max simultaneous partners one user can be connected to.

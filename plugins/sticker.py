@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import json
 import aiohttp
-from pyrogram import Client, filters
+from pyrogram import Client, filters, enums
 from pyrogram.types import Message
 from pyrogram.errors import FloodWait
 from pyrogram import raw
@@ -68,7 +68,7 @@ def build_sticker_index_text(packs):
         ))
 
     return (
-        "🎬 <b>Video Sticker Packs ♥️👇</b>\n\n"
+        "🎬 <b>StickersTamil · Video Sticker Packs ♥️👇</b>\n\n"
         "Hello folks! 🎊 😋 🙌 ✌️\n"
         "Your new sticker packs are here!\n\n"
         + "\n".join(rows)
@@ -78,7 +78,7 @@ def build_sticker_index_text(packs):
 
 
 async def publish_sticker_pack_link(client, pack_name, pack_number):
-    """Append a numbered pack link to a 10-pack channel index."""
+    """Append a numbered pack link to a 30-pack channel index."""
     state = await db.cache_col.find_one({"_id": STICKER_INDEX_STATE_ID}) or {}
     packs = list(state.get("packs") or [])
     message_id = state.get("message_id")
@@ -92,12 +92,12 @@ async def publish_sticker_pack_link(client, pack_name, pack_number):
         packs.append(entry)
     packs = sorted(packs, key=lambda item: int(item["number"]))
 
-    if not message_id or len(packs) > 10:
+    if not message_id or len(packs) > 30:
         packs = [entry]
         sent = await client.send_message(
             chat_id=STICKER_INDEX_CHANNEL_ID,
             text=build_sticker_index_text(packs),
-            parse_mode="html",
+            parse_mode=enums.ParseMode.HTML,
             disable_web_page_preview=True
         )
         message_id = sent.id
@@ -108,7 +108,7 @@ async def publish_sticker_pack_link(client, pack_name, pack_number):
                 chat_id=STICKER_INDEX_CHANNEL_ID,
                 message_id=message_id,
                 text=build_sticker_index_text(packs),
-                parse_mode="html",
+                parse_mode=enums.ParseMode.HTML,
                 disable_web_page_preview=True
             )
             print(f"[REPACK] Sticker index updated for Pack {pack_number}")
@@ -119,7 +119,7 @@ async def publish_sticker_pack_link(client, pack_name, pack_number):
             sent = await client.send_message(
                 chat_id=STICKER_INDEX_CHANNEL_ID,
                 text=build_sticker_index_text(packs),
-                parse_mode="html",
+                parse_mode=enums.ParseMode.HTML,
                 disable_web_page_preview=True
             )
             message_id = sent.id

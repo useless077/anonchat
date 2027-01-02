@@ -738,23 +738,37 @@ async def _sender_can_manage_chat(client, message, target_chat_id) -> bool:
     # Global bot admins
     if message.from_user and message.from_user.id in config.ADMIN_IDS:
         return True
-    # Anonymous admin: post sent as the chat itself
-    if message.sender_chat and message.sender_chat.id == message.chat.id:
+    # Anonymous post authored as the target channel or the current chat.
+    # Telegram only permits channel/group identity posting by its admins.
+    if message.sender_chat and message.sender_chat.id in (message.chat.id, target_chat_id):
         return True
-    # Post sent AS the target channel (e.g. channel commenting in its
-    # discussion group)
-    if message.sender_chat and message.sender_chat.id == target_chat_id:
-        return True
-    # Regular admin of the target chat
+
+    # Regular admin of the TARGET channel/group.
     if message.from_user:
         try:
             member = await client.get_chat_member(target_chat_id, message.from_user.id)
-            return member.status in (
+            allowed = member.status in (
                 enums.ChatMemberStatus.ADMINISTRATOR,
                 enums.ChatMemberStatus.OWNER,
             )
-        except Exception:
+            if not allowed:
+                print(
+                    f"[CPIC] Denied user={message.from_user.id} "
+                    f"source={message.chat.id} target={target_chat_id} "
+                    f"status={member.status}"
+                )
+            return allowed
+        except Exception as e:
+            print(
+                f"[CPIC] Admin lookup failed user={message.from_user.id} "
+                f"target={target_chat_id}: {type(e).__name__}: {e}"
+            )
             return False
+    print(
+        f"[CPIC] No authenticated sender "
+        f"sender_chat={getattr(message.sender_chat, 'id', None)} "
+        f"source={message.chat.id} target={target_chat_id}"
+    )
     return False
 
 
