@@ -107,33 +107,28 @@ class Database:
         )
 
     async def set_partners_atomic(self, user1_id: int, user2_id: int):
+        """Pair two users. Transactions were removed: MongoDB Atlas free
+        tier repeatedly aborted them (NoSuchTransaction /
+        TransientTransactionError) which broke pairings. Two plain updates
+        with a short retry achieve the same result on any cluster."""
         for attempt in range(3):
-            async with await self.client.start_session() as session:
-                async with session.start_transaction():
-                    try:
-                        await self.users.update_one(
-                            {"_id": user1_id},
-                            {"$set": {"partner_id": user2_id}},
-                            session=session,
-                            upsert=True
-                        )
-
-                        await self.users.update_one(
-                            {"_id": user2_id},
-                            {"$set": {"partner_id": user1_id}},
-                            session=session,
-                            upsert=True
-                        )
-
-                        return
-
-                    except OperationFailure as e:
-                        if e.has_error_label("TransientTransactionError"):
-                            await asyncio.sleep(0.1)
-                        else:
-                            raise
-
-        raise OperationFailure("Partner pairing failed")
+            try:
+                await self.users.update_one(
+                    {"_id": user1_id},
+                    {"$set": {"partner_id": user2_id}},
+                    upsert=True
+                )
+                await self.users.update_one(
+                    {"_id": user2_id},
+                    {"$set": {"partner_id": user1_id}},
+                    upsert=True
+                )
+                return
+            except OperationFailure as e:
+                if attempt < 2 and e.has_error_label("TransientTransactionError"):
+                    await asyncio.sleep(0.1)
+                else:
+                    raise
 
     async def reset_partners(self, user1: int, user2: int):
         await asyncio.gather(

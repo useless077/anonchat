@@ -100,6 +100,27 @@ async def _log_disconnect_action(client, user_id, partners, title):
     except Exception as e:
         print(f"[LOG] Could not fetch user info for disconnect log: {e}")
 
+async def _safe_send_text(send_func, **kwargs):
+    """send_message with FloodWait handling — waits and retries instead of
+    crashing the handler (the bot was hitting 420 FLOOD_WAIT_X bursts)."""
+    for attempt in range(3):
+        try:
+            return await send_func(**kwargs)
+        except FloodWait as e:
+            wait = int(getattr(e, "value", 3)) + 1
+            print(f"[FLOOD] {wait}s on text send, waiting...")
+            await asyncio.sleep(wait)
+        except Exception:
+            raise
+    return None
+
+async def _reply_or_send(client, user_id, text, message=None):
+    """Flood-safe text delivery: reply when a message object exists,
+    otherwise send directly to the chat."""
+    if message is not None:
+        return await _safe_send_text(message.reply_text, text=text)
+    return await _safe_send_text(client.send_message, chat_id=user_id, text=text)
+
 # ----------------- Multi-Partner Disconnect -----------------
 async def disconnect_partner(client, user_id, partner_id, partner_note=None):
     """Disconnect ONE partner edge cleanly: DB reset, partner notification,
@@ -335,9 +356,7 @@ async def _search_reply(client, user_id, message, text):
     """Reply in the search flow: via the triggering message when available,
     otherwise directly to the user's chat (button-triggered searches).
     Returns the sent Message so the search animation can edit it."""
-    if message is not None:
-        return await message.reply_text(text)
-    return await client.send_message(user_id, text)
+    return await _reply_or_send(client, user_id, text, message)
 
 async def start_search(client: Client, user_id: int, message: Message = None):
     """Core partner search. Also used by /next and the connection buttons —
@@ -627,6 +646,68 @@ async def end_chat(client: Client, message: Message):
         await db.update_status(user_id, "idle")
         await message.reply_text("⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴛᴏ ᴀɴʏᴏɴᴇ!**\n\nநீங்கள் இன்னும் இணைக்கப்படவில்லை 🤷‍♂️\n\nஜோடியை தேட /search")
 
+# ----------------- Channel Picture Relay (Gpic) -----------------
+# Reply "gpic" (or "Gpic") to ANY photo → the photo is delivered to your
+# connected chat partner(s). Works for admins, bot-admins and anonymous
+# admins (group replies arrive as the group itself — both are covered).
+@Client.on_message(filters.reply & filters.photo, group=3)
+async def channel_photo_relay(client, message):
+    replied = message.reply_to_message
+    if not replied or not replied.photo:
+        return
+    if not message.text or message.text.strip().lower() != "gpic":
+        return
+
+    user_id = None
+    if message.from_user:
+        user_id = message.from_user.id
+    elif message.sender_chat:
+        # Anonymous group admin — the message arrives as the group itself
+        user_id = message.sender_chat.id
+
+    if user_id is None:
+        return
+
+    partner_ids = get_partners(user_id)
+    if not partner_ids:
+        try:
+            await client.send_message(
+                message.chat.id,
+                "⚠️ **You are not connected to a chat — use the bot in PM to find a partner first.**"
+            )
+        except Exception:
+            pass
+        return
+
+    photo_caption = "📸 **Connected Chat Photo**"
+    delivered = 0
+    for pid in sorted(partner_ids):
+        try:
+            sent = await replied.copy(chat_id=pid, caption=photo_caption)
+            if not sent.text:
+                client.loop.create_task(schedule_deletion(client, pid, [sent.id], delay=AUTO_DELETE_DELAY))
+            delivered += 1
+        except FloodWait as e:
+            await asyncio.sleep(int(getattr(e, "value", 3)) + 1)
+            try:
+                sent = await replied.copy(chat_id=pid, caption=photo_caption)
+                if not sent.text:
+                    client.loop.create_task(schedule_deletion(client, pid, [sent.id], delay=AUTO_DELETE_DELAY))
+                delivered += 1
+            except Exception:
+                continue
+        except Exception:
+            continue
+
+    if delivered:
+        try:
+            await client.send_message(
+                message.chat.id,
+                f"📸 Photo delivered to {delivered} partner chat(s)."
+            )
+        except Exception:
+            pass
+
 # ----------------- Relay Messages & Media -----------------
 
 @Client.on_message(filters.private, group=2)
@@ -665,10 +746,11 @@ async def relay_all(client: Client, message: Message):
                 await db.reset_partner(user_id)
 
     if not partner_ids:
-        await message.reply_text(
+        await _reply_or_send(client, user_id,
             "⚠️ **ʏᴏᴜ ᴀʀᴇ ɴᴏᴛ ᴄᴏɴɴᴇᴄᴛᴇᴅ ᴡɪᴛʜ ᴀ ᴘᴀʀᴛɴᴇʀ!**\n\n"
             "நீங்கள் இன்னும் இணைக்கப்படவில்லை 🤷\n\n"
-            "ஜோடியை தேட /search"
+            "ஜோடியை தேட /search",
+            message
         )
         return
 
@@ -678,7 +760,7 @@ async def relay_all(client: Client, message: Message):
     text_content = message.text or message.caption or ""
     if is_personal_info(text_content):
         print(f"[POLICY] Blocked personal info from {user_id} to {partner_ids}")
-        await message.reply_text(PERSONAL_INFO_WARNING)
+        await _reply_or_send(client, user_id, PERSONAL_INFO_WARNING, message)
         try:
             stick = await client.send_sticker(user_id, POLICY_STICKER_ID)
             client.loop.create_task(schedule_deletion(client, user_id, [stick.id], delay=AUTO_DELETE_DELAY))
