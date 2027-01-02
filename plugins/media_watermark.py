@@ -8,7 +8,7 @@ import imageio_ffmpeg
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageSequence
-from pyrogram import Client, filters
+from pyrogram import Client, filters, enums
 from pyrogram.errors import FloodWait
 from pyrogram.types import InputMediaPhoto
 
@@ -117,7 +117,7 @@ async def register_gif(client, sent_message):
                     await safe_send(
                         ann_msg.edit_text,
                         announcement,
-                        parse_mode="html",
+                        parse_mode=enums.ParseMode.HTML,
                         disable_web_page_preview=True
                     )
                     await db.set_gif_announcement(msg_id, gifs)
@@ -136,7 +136,7 @@ async def register_gif(client, sent_message):
             client.send_message,
             GIF_CHANNEL,
             announcement,
-            parse_mode="html",
+            parse_mode=enums.ParseMode.HTML,
             disable_web_page_preview=True
         )
         if not new_ann or not getattr(new_ann, "id", None):
