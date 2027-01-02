@@ -67,6 +67,7 @@ async def safe_delete(client, chat_id, message_ids):
 
 def _font(size):
     candidates = (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
     )
@@ -83,12 +84,12 @@ def _font(size):
 
 # ---------------- WATERMARK ----------------
 
-def _draw_badge(overlay, width, height, scale=1.0):
+def _draw_badge(overlay, width, height, scale=1.0, min_font_size=12):
     """Draw a transparent, centered Telegram watermark matching the approved reference."""
     draw = ImageDraw.Draw(overlay, "RGBA")
 
     # Keep the lettering modest; size scales independently for portrait/landscape.
-    font_px = max(12, min(38, int((width / 72) * scale)))
+    font_px = max(min_font_size, min(38, int((width / 72) * scale)))
     font = _font(font_px)
     stroke = max(1, int(font_px * 0.075))
 
@@ -245,7 +246,8 @@ def watermark_gif(src, dst):
             frames.append(
                 _watermark(
                     frame.convert("RGBA"),
-                    scale=GIF_WATERMARK_SCALE
+                    scale=GIF_WATERMARK_SCALE,
+                    min_font_size=10
                 ).convert("RGB")
             )
 
