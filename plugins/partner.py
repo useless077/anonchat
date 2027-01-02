@@ -651,7 +651,7 @@ async def end_chat(client: Client, message: Message):
 # chat's profile picture. Works for admins, bot-admins and anonymous admins
 # (sender arrives as the group itself). The bot needs no admin rights of
 # its own — the PHOTO change API only needs the bot to be in the chat.
-@Client.on_message(filters.reply & filters.command("cpic"))
+@Client.on_message(filters.channel & filters.reply & filters.command("cpic"))
 async def cpic_set_photo(client, message):
     # Channel posts (and anonymous-admin replies) arrive via filters.channel
     replied = message.reply_to_message
@@ -733,6 +733,102 @@ async def cpic_set_photo(client, message):
             f"❌ **Could not update the picture: **`{e}`", message)
     finally:
         import shutil
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+# ----------------- Gpic — Set GROUP Profile Photo -----------------
+# Reply "gpic" to any photo in a GROUP → that photo becomes the group's
+# profile picture. Works for admins, bot-admins and anonymous admins.
+# (Channel pictures use /cpic; groups use gpic.)
+@Client.on_message(filters.group & filters.reply)
+async def gpic_set_photo(client, message):
+    replied = message.reply_to_message
+    if not replied or not replied.photo:
+        return
+    if not message.text or message.text.strip().lower() != "gpic":
+        return
+
+    chat_id = message.chat.id
+
+    # Permission: admin / owner / anonymous admin / global bot admin
+    allowed = False
+    if message.from_user and message.from_user.id in config.ADMIN_IDS:
+        allowed = True
+    elif message.sender_chat and message.sender_chat.id == chat_id:
+        allowed = True  # anonymous group admin
+    elif message.from_user:
+        try:
+            member = await client.get_chat_member(chat_id, message.from_user.id)
+            allowed = member.status in (
+                enums.ChatMemberStatus.ADMINISTRATOR,
+                enums.ChatMemberStatus.OWNER,
+            )
+        except Exception:
+            allowed = False
+
+    if not allowed:
+        try:
+            await _reply_or_send(client, chat_id,
+                "❌ **Only group admins can use gpic.**", message)
+        except Exception:
+            pass
+        return
+
+    # Bot needs admin rights with 'Change Chat Info' to set the photo
+    try:
+        me = await client.get_me()
+        bot_member = await client.get_chat_member(chat_id, me.id)
+        can_change = (
+            bot_member.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
+            and getattr(bot_member.privileges, "can_change_info", False)
+        )
+    except Exception:
+        can_change = False
+
+    if not can_change:
+        try:
+            await _reply_or_send(client, chat_id,
+                "⚠️ **I need admin rights with 'Change Chat Info' permission to set the picture.**\n"
+                "⚠️ புகைப்படம் மாற்ற — எனக்கு 'Change Chat Info' admin உரிமை வேண்டும்", message)
+        except Exception:
+            pass
+        return
+
+    import tempfile, os, shutil
+    temp_dir = tempfile.mkdtemp(prefix="gpic_")
+    try:
+        file_path = await client.download_media(
+            replied.photo.file_id,
+            file_name=os.path.join(temp_dir, "photo.jpg")
+        )
+        if not file_path or not os.path.exists(file_path):
+            raise RuntimeError("photo download failed")
+
+        # raw API: set group photo
+        from pyrogram import raw
+        peer = await client.resolve_peer(chat_id)
+        photo = await client.save_file(file_path)
+        await client.invoke(
+            raw.functions.channels.EditPhoto(
+                channel=peer,
+                photo=raw.types.InputChatUploadedPhoto(
+                    file=photo
+                )
+            )
+        )
+        try:
+            await _reply_or_send(client, chat_id,
+                "✅ **Group picture updated!**\n"
+                "✅ குழு புகைப்படம் மாற்றப்பட்டது 📸", message)
+        except Exception:
+            pass
+    except Exception as e:
+        print(f"[GPIC] failed: {e}")
+        try:
+            await _reply_or_send(client, chat_id,
+                f"❌ **Could not update the picture:** `{e}`", message)
+        except Exception:
+            pass
+    finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 # ----------------- Relay Messages & Media -----------------
