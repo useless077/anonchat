@@ -39,9 +39,13 @@ async def group_start_cmd(client, message):
 GIF_REQUEST_CAPTION = (
     "🎬 **Your GIF is here!**\n\n"
     "⚠️ Dear user, due to privacy policy this GIF will auto-delete in 10 min, "
-    "so please store it somewhere in your **Saved Messages** 😊\n\n"
-    "💬 Join our chat group: https://t.me/Tamil_CouplesVc"
+    "so please store it somewhere in your **Saved Messages** 😊"
 )
+
+
+CHAT_GROUP_BUTTON = InlineKeyboardMarkup([
+    [InlineKeyboardButton("💬 Join our chat group", url="https://t.me/Tamil_CouplesVc")]
+])
 
 async def _send_requested_gif(client, message, arg):
     """Deep link t.me/<bot>?start=gif_<id>: hand the requested library GIF
@@ -52,7 +56,8 @@ async def _send_requested_gif(client, message, arg):
         if gif_msg and (gif_msg.animation or gif_msg.video):
             sent = await gif_msg.copy(
                 chat_id=message.chat.id,
-                caption=GIF_REQUEST_CAPTION
+                caption=GIF_REQUEST_CAPTION,
+                reply_markup=CHAT_GROUP_BUTTON
             )
             asyncio.create_task(
                 schedule_deletion(
@@ -89,7 +94,12 @@ async def _send_requested_sticker_pack(client, message, arg):
                 try:
                     sent = await client.send_sticker(
                         chat_id=message.chat.id,
-                        sticker=sticker.file_id
+                        sticker=sticker.file_id,
+                        reply_markup=(
+                            CHAT_GROUP_BUTTON
+                            if sticker is stickers[-1]
+                            else None
+                        )
                     )
                     sent_ids.append(sent.id)
                     break
@@ -97,14 +107,6 @@ async def _send_requested_sticker_pack(client, message, arg):
                     await asyncio.sleep(max(1, int(getattr(e, "value", 1)) + 1))
             await asyncio.sleep(0.25)
 
-        join_msg = await client.send_message(
-            message.chat.id,
-            "💬 <b>Join our chat group</b>\n"
-            "👉 https://t.me/Tamil_CouplesVc",
-            parse_mode=enums.ParseMode.HTML,
-            disable_web_page_preview=True
-        )
-        sent_ids.append(join_msg.id)
         asyncio.create_task(
             schedule_deletion(
                 client, message.chat.id, sent_ids,
