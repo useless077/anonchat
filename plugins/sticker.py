@@ -12,6 +12,7 @@ from pyrogram.errors import FloodWait
 from pyrogram import raw
 from pyrogram.types import Sticker
 from config import ADMIN_IDS, BOT_TOKEN
+from database.users import db
 
 async def retry_floodwait(action):
     while True:
@@ -34,6 +35,71 @@ def make_pack_short_name(requested_name: str, bot_username: str, attempt: int = 
     suffix = f"_by_{bot_username.lower()}"
     base = base[:max(1, 64 - len(suffix))].rstrip("_")
     return f"{base}{suffix}"[:64]
+
+
+STICKER_INDEX_CHANNEL_ID = -1005759395606
+STICKER_INDEX_STATE_ID = "sticker_pack_channel_index"
+
+
+def build_sticker_index_text(packs):
+    """Build a compact, three-links-per-row channel index."""
+    rows = []
+    for offset in range(0, len(packs), 3):
+        row = packs[offset:offset + 3]
+        rows.append("  |  ".join(
+            f'<a href="{escape(item["url"], quote=True)}">Pack {int(item["number"]):02d}</a>'
+            for item in row
+        ))
+
+    return (
+        "🎬 <b>Video Sticker Packs ♥️👇</b>\n\n"
+        "Hello folks! 🎊 😋 🙌 ✌️\n"
+        "Your new sticker packs are here!\n\n"
+        + "\n".join(rows)
+        + "\n\n🔗 <b>Click a pack link to open it.</b>\n"
+        "Don't forget to share and support us ❤️"
+    )
+
+
+async def publish_sticker_pack_link(client, pack_name):
+    """Append a pack link to a persistent 10-pack channel post."""
+    state = await db.cache_col.find_one({"_id": STICKER_INDEX_STATE_ID}) or {}
+    packs = list(state.get("packs") or [])
+    next_number = int(state.get("next_number", 1))
+    message_id = state.get("message_id")
+    entry = {"number": next_number, "url": f"https://t.me/addstickers/{pack_name}"}
+
+    if not message_id or len(packs) >= 10:
+        packs = [entry]
+        sent = await client.send_message(
+            chat_id=STICKER_INDEX_CHANNEL_ID,
+            text=build_sticker_index_text(packs),
+            parse_mode="html",
+            disable_web_page_preview=True
+        )
+        message_id = sent.id
+        print(f"[REPACK] Started sticker index batch at Pack {next_number}")
+    else:
+        packs.append(entry)
+        await client.edit_message_text(
+            chat_id=STICKER_INDEX_CHANNEL_ID,
+            message_id=message_id,
+            text=build_sticker_index_text(packs),
+            parse_mode="html",
+            disable_web_page_preview=True
+        )
+        print(f"[REPACK] Updated sticker index with Pack {next_number}")
+
+    await db.cache_col.update_one(
+        {"_id": STICKER_INDEX_STATE_ID},
+        {"$set": {
+            "next_number": next_number + 1,
+            "message_id": message_id,
+            "packs": packs
+        }},
+        upsert=True
+    )
+
 
 @Client.on_message(filters.command("repack") & filters.reply & filters.user(ADMIN_IDS))
 async def recreate_sticker_pack_reply(client: Client, message: Message):
@@ -222,25 +288,12 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
             f"Stickers: {count}"
         )
 
-        # Announce the newly created pack in the configured channel.
-        pack_url = f"https://t.me/addstickers/{new_name}"
-        announcement = (
-            "Dear all 💐 🎊 😋\n\n"
-            "Use our new sticker pack!\n\n"
-            f"🔗 <a href=\"{pack_url}\">{escape(new_title_final)}</a>\n\n"
-            "Keep supporting us ❤️"
-        )
+        # Append the new pack to the persistent 10-pack channel index.
         try:
-            await client.send_message(
-                chat_id=-1003796839011,
-                text=announcement,
-                parse_mode="html",
-                disable_web_page_preview=True
-            )
-            print(f"[REPACK] Announcement sent to channel for {new_name}")
+            await publish_sticker_pack_link(client, new_name)
         except Exception as announce_error:
             print(
-                "[REPACK] Pack created, but channel announcement failed: "
+                "[REPACK] Pack created, but sticker index update failed: "
                 f"{type(announce_error).__name__}: {announce_error}"
             )
     except Exception as e:
