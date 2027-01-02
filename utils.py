@@ -69,8 +69,11 @@ def remove_user(user_id: int):
 
 # ----------------- Partner Matching (multi-partner) -----------------
 def get_partners(user_id: int) -> set:
-    """Return the set of partner ids a user is currently connected with."""
-    return sessions.get(user_id, set())
+    """Return the set of partner ids a user is currently connected with.
+    Returns a COPY — callers may iterate it while the live set changes
+    (iterating the live set while disconnecting caused 'Set changed size
+    during iteration', which killed the idle checker)."""
+    return set(sessions.get(user_id, ()))
 
 def set_partner(user1: int, user2: int):
     """Connect two users as partners (adds an edge; existing partners stay)."""
@@ -111,27 +114,22 @@ async def start_profile_timer(user_id: int, send_message):
     profile_timers[user_id] = task
 
 # ----------------- IDLE CHAT CHECKER -----------------
-async def check_idle_chats(client: Client):
-    """
-    Loop to disconnect users after 30 minutes of inactivity.
-    Supports multi-partner sessions: an idle user is disconnected from ALL
-    of their partners; a partner who still has other partners keeps them.
-    """
-    print("[IDLE CHECKER] Started 30-minute idle chat checker...")
-    while True:
-        now = datetime.utcnow()
-        to_remove = []
+async def _sweep_idle_chats_once(client: Client):
+    """One pass of the idle check. Kept separate from the loop so it can
+    be tested directly and so no exception can ever kill the checker."""
+    now = datetime.utcnow()
+    to_remove = []
 
-        # Check all active chats
-        for user_id, last_active in list(chat_timers.items()):
-            if (now - last_active).total_seconds() > IDLE_CHAT_LIMIT:
+    for user_id, last_active in list(chat_timers.items()):
+        if (now - last_active).total_seconds() > IDLE_CHAT_LIMIT:
+            try:
                 partners = get_partners(user_id)
 
                 if partners:
                     print(f"[IDLE CHECKER] Closing idle chats of {user_id} with {partners}")
 
-                    # 0. Remove the edges FIRST so remaining-partner checks below
-                    #    see the post-disconnect state.
+                    # 0. Remove the edges FIRST (get_partners returned a copy,
+                    #    so mutating the live set while iterating is safe).
                     for p in partners:
                         remove_partner(user_id, p)
 
@@ -167,18 +165,37 @@ async def check_idle_chats(client: Client):
 
                     # 3. Mark for removal from utils state
                     to_remove.append(user_id)
+            except Exception as e:
+                # One broken user must NEVER kill the checker for everyone
+                print(f"[IDLE CHECKER] Error processing {user_id}: {e}")
 
-        # 4. Cleanup Utils State
-        for u in set(to_remove):
-            remove_user(u)
+    # 4. Cleanup Utils State
+    for u in set(to_remove):
+        remove_user(u)
 
-        # 5. Drop stale timer entries: a user with no partners and not
-        #    searching has no live chat — keeping the entry would block
-        #    nothing but leak memory and keep 'online' counts wrong.
-        for uid in list(chat_timers.keys()):
-            if not get_partners(uid) and uid not in waiting_users:
-                chat_timers.pop(uid, None)
+    # 5. Drop stale timer entries: a user with no partners and not
+    #    searching has no live chat — keeping the entry would leak memory
+    #    and keep 'online' counts wrong.
+    for uid in list(chat_timers.keys()):
+        if not get_partners(uid) and uid not in waiting_users:
+            chat_timers.pop(uid, None)
 
+
+async def check_idle_chats(client: Client):
+    """
+    Loop to disconnect users after 30 minutes of inactivity.
+    Supports multi-partner sessions: an idle user is disconnected from ALL
+    of their partners; a partner who still has other partners keeps them.
+    The loop body never raises: any per-user error is logged and skipped,
+    so the checker survives (a crash here silently disabled idle
+    disconnects for the whole bot until the next restart).
+    """
+    print("[IDLE CHECKER] Started 30-minute idle chat checker...")
+    while True:
+        try:
+            await _sweep_idle_chats_once(client)
+        except Exception as e:
+            print(f"[IDLE CHECKER] Sweep error (continuing): {e}")
         await asyncio.sleep(60) # Check every minute
 
 # ----------------- Search Functions -----------------

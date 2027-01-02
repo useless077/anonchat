@@ -712,31 +712,52 @@ async def end_chat(client: Client, message: Message):
 # Uses the photo file_id directly — no download/upload round-trip.
 
 async def _resolve_photo_target(client, message):
-    """Return (target_chat_id, target_title, is_linked_discussion)."""
-    chat_id = message.chat.id
+    """Return (target_chat_id, target_title, is_linked_discussion).
 
-    # A linked discussion group: full info carries the linked channel id
+    target_chat_id is None when a linked channel was FOUND but the bot
+    cannot access it (not a member there) — the caller shows a clear error.
+    """
+    chat = message.chat
+    chat_type = getattr(chat, "type", None)
+
+    # A CHANNEL post: the target is the channel itself. Never follow a
+    # channel's linked chat here — that is its DISCUSSION GROUP, not a
+    # channel (and GetFullChannel on channels also caused PEER_ID_INVALID
+    # noise in production logs).
+    if chat_type == enums.ChatType.CHANNEL:
+        return chat.id, (chat.title or "this channel"), False
+
+    # A GROUP/SUPERGROUP: if it is a linked discussion group, set the
+    # linked CHANNEL's picture (admins can only comment there).
     try:
         from pyrogram import raw
-        peer = await client.resolve_peer(chat_id)
+        peer = await client.resolve_peer(chat.id)
         full = await client.invoke(raw.functions.channels.GetFullChannel(channel=peer))
         linked_id = getattr(full.full_chat, "linked_chat_id", None)
         if linked_id:
-            linked_peer = await client.resolve_peer(int(linked_id))
-            linked_chat = await client.get_chat(int(linked_id))
-            return int(linked_id), (linked_chat.title or "the channel"), True
+            try:
+                linked_chat = await client.get_chat(int(linked_id))
+                return int(linked_id), (linked_chat.title or "the channel"), True
+            except Exception as e:
+                # Linked channel exists but the bot can't resolve it —
+                # most likely the bot was never added to the channel.
+                print(f"[CPIC] Linked channel {linked_id} unreachable for {chat.id}: {e}")
+                return None, "the linked channel", False
     except Exception as e:
-        print(f"[CPIC] Linked-channel resolve failed for {chat_id}: {e}")
+        print(f"[CPIC] Linked-channel resolve failed for {chat.id}: {e}")
 
-    # Channel itself, or a normal group
-    title = message.chat.title or "this chat"
-    return chat_id, title, False
+    # A normal group (no linked channel): the group itself
+    return chat.id, (chat.title or "this chat"), False
 
 
 async def _sender_can_manage_chat(client, message, target_chat_id, is_linked=False) -> bool:
     """Admin permission for the person invoking the command.
 
     Authorized:
+      • CHANNEL POSTS with no user sender — Telegram only lets channel
+        admins post in a channel, so the sender is necessarily an admin
+        (channel posts arrive with from_user=None and sender_chat=None
+        on some Pyrogram versions — this was the "Only admins" bug)
       • global bot admins
       • posts authored AS the target chat (channel admins posting in the
         channel, or anonymous channel comments in the discussion group)
@@ -746,6 +767,11 @@ async def _sender_can_manage_chat(client, message, target_chat_id, is_linked=Fal
         linked discussion group of the target (channel photo managed from
         the discussion group)
     """
+    # Channel post without a user sender: only channel admins can post in
+    # a channel, so this is an admin by definition.
+    if getattr(message.chat, "type", None) == enums.ChatType.CHANNEL and message.from_user is None:
+        return True
+
     # Global bot admins
     if message.from_user and message.from_user.id in config.ADMIN_IDS:
         return True
@@ -818,6 +844,13 @@ async def _set_photo_from_reply(client, message, command_name):
         return
 
     target_chat_id, target_title, is_linked = await _resolve_photo_target(client, message)
+
+    # A linked channel exists but the bot cannot access it
+    if target_chat_id is None:
+        await _reply_or_send(client, message.chat.id,
+            "⚠️ **I found the linked channel but can't access it.**\n"
+            "➡️ Add me as an **admin** in the channel itself, then try again.", message)
+        return
 
     # Check bot rights first. Without bot admin access Telegram cannot reliably
     # verify channel admins, which otherwise causes a misleading user-denial message.
