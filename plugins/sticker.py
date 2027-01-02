@@ -14,14 +14,30 @@ from pyrogram.types import Sticker
 from config import ADMIN_IDS, BOT_TOKEN
 from database.users import db
 
-async def retry_floodwait(action):
+async def retry_floodwait(action, status=None, label="Telegram request"):
+    """Retry a Pyrogram request after FloodWait and show a live countdown."""
     while True:
         try:
             return await action()
         except FloodWait as e:
-            wait_time = int(getattr(e, "value", 1)) + 2
-            print(f"[REPACK] FloodWait: waiting {wait_time}s")
-            await asyncio.sleep(wait_time)
+            wait_time = max(1, int(getattr(e, "value", 1)) + 1)
+            print(f"[REPACK] FloodWait during {label}: waiting {wait_time}s")
+            remaining = wait_time
+            while remaining > 0:
+                if status is not None:
+                    try:
+                        await status.edit(
+                            f"⏳ Telegram rate limit — {label} will resume automatically.\n"
+                            f"Please wait: <b>{remaining}s</b>"
+                        )
+                    except FloodWait as edit_wait:
+                        remaining = max(remaining, int(getattr(edit_wait, "value", 1)))
+                    except Exception:
+                        pass
+                step = min(5, remaining)
+                await asyncio.sleep(step)
+                remaining -= step
+            print(f"[REPACK] FloodWait finished for {label}; retrying")
 
 def make_pack_short_name(requested_name: str, bot_username: str, attempt: int = 1) -> str:
     """Telegram short name like `<base>[_<n>]_by_<bot>`; on a name clash the
@@ -131,7 +147,7 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
         counter = await db.cache_col.find_one({"_id": "sticker_pack_counter"}) or {}
         pack_number = int(counter.get("next_number", 1))
         requested_name = f"new_pack_{pack_number}"
-        new_title = f"New Pack {pack_number} @XtamilChat"
+        new_title = f"New Pack {pack_number} @XtamilChat @StickersTamil"
     else:
         requested_name = message.command[1]
         new_title = " ".join(message.command[2:]).strip().strip('"') or requested_name.replace("_", " ").title()
@@ -143,13 +159,17 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
     try:
         # Pyrofork's high-level get_sticker_set() returns pack metadata only.
         # Fetch the raw Telegram result to access its actual sticker documents.
-        raw_set = await client.invoke(
-            raw.functions.messages.GetStickerSet(
-                stickerset=raw.types.InputStickerSetShortName(
-                    short_name=old_pack
-                ),
-                hash=0
-            )
+        raw_set = await retry_floodwait(
+            lambda: client.invoke(
+                raw.functions.messages.GetStickerSet(
+                    stickerset=raw.types.InputStickerSetShortName(
+                        short_name=old_pack
+                    ),
+                    hash=0
+                )
+            ),
+            status=status,
+            label="fetching original sticker pack"
         )
         # The high-level StickerSet has metadata only; the raw API response
         # contains the actual sticker documents in .documents (not .stickers).
@@ -186,7 +206,9 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
         if not stickers:
             return await status.edit("The original sticker pack is empty.")
 
-        me = await client.get_me()
+        me = await retry_floodwait(
+            lambda: client.get_me(), status=status, label="checking bot account"
+        )
         if not me.username:
             return await status.edit("Bot username is unavailable.")
         new_name = make_pack_short_name(requested_name, me.username)  # first candidate; retried below
@@ -201,7 +223,11 @@ async def recreate_sticker_pack_reply(client: Client, message: Message):
             else:
                 extension = ".webp"
             file_path = os.path.join(temp_dir, f"{index:03d}_{sticker.file_unique_id}{extension}")
-            actual_path = await client.download_media(sticker.file_id, file_name=file_path)
+            actual_path = await retry_floodwait(
+                lambda: client.download_media(sticker.file_id, file_name=file_path),
+                status=status,
+                label=f"downloading sticker {index}/{len(stickers)}"
+            )
             if not actual_path or not os.path.exists(actual_path):
                 raise RuntimeError(f"Could not download sticker #{index}")
             downloaded.append((actual_path, sticker.emoji or "✨"))
