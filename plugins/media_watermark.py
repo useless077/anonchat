@@ -84,12 +84,12 @@ def _font(size):
 
 # ---------------- WATERMARK ----------------
 
-def _draw_badge(overlay, width, height, scale=1.0, min_font_size=12):
+def _draw_badge(overlay, width, height, scale=1.0, min_font_size=12, font_scale=1.0):
     """Draw a transparent, centered Telegram watermark matching the approved reference."""
     draw = ImageDraw.Draw(overlay, "RGBA")
 
     # Keep the lettering modest; size scales independently for portrait/landscape.
-    font_px = max(min_font_size, min(38, int((width / 72) * scale)))
+    font_px = max(min_font_size, min(38, int((width / 72) * scale * font_scale)))
     font = _font(font_px)
     stroke = max(1, int(font_px * 0.075))
 
@@ -193,10 +193,11 @@ def _watermark(image, scale=1.0):
     return Image.alpha_composite(base.convert("RGBA"), overlay).convert("RGB")
 
 
-def badge_png(width, height, path, scale=1.0):
+def badge_png(width, height, path, scale=1.0, min_font_size=12, font_scale=1.0):
     """Standalone transparent badge image (for FFmpeg overlay on videos)."""
     overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    _draw_badge(overlay, width, height, scale=scale)
+    _draw_badge(overlay, width, height, scale=scale,
+                min_font_size=min_font_size, font_scale=font_scale)
     overlay.save(path, "PNG")
 
 
@@ -595,7 +596,12 @@ def watermark_animation_video(src, dst):
         if scaled_w >= scaled_h
         else PHOTO_PORTRAIT_SCALE
     )
-    badge_png(scaled_w, scaled_h, badge_path, scale=badge_scale)
+    # Keep the icon size, but make animation lettering smaller (about 10px
+    # at the usual 720px processing width). Photo sizing remains untouched.
+    badge_png(
+        scaled_w, scaled_h, badge_path,
+        scale=badge_scale, min_font_size=10, font_scale=0.67
+    )
 
     command = [
         ffmpeg_binary, "-y", "-i", str(src), "-i", badge_path,
