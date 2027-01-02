@@ -156,10 +156,10 @@ print("[WATERMARK] Plugin loaded successfully")
 
 # ---------------- FLOODWAIT ----------------
 
-async def safe_send(func, **kwargs):
+async def safe_send(func, *args, **kwargs):
     while True:
         try:
-            return await func(**kwargs)
+            return await func(*args, **kwargs)
 
         except FloodWait as e:
             wait_time = e.value + 1
@@ -659,7 +659,7 @@ async def process_gif(client, message):
             # The watermarked GIF lives in the library channel now:
             # remove the original from the source channel
             await safe_delete(client, message.chat.id, message.id)
-            print(f"[WATERMARK] GIF stored in library channel {GIF_CHANNEL}")
+            print(f"[WATERMARK] GIF stored in library channel {LOG_CHANNEL}")
 
     except Exception as exc:
         print(f"[GIF PROCESS ERROR] {exc}")
@@ -789,7 +789,7 @@ async def process_animation_video(client, message):
             )
             await register_gif(client, sent)
             await safe_delete(client, message.chat.id, message.id)
-            print(f"[WATERMARK] Animation stored in library channel {GIF_CHANNEL}")
+            print(f"[WATERMARK] Animation stored in library channel {LOG_CHANNEL}")
     except Exception as exc:
         print(f"[ANIMATION PROCESS ERROR] {exc}")
 
